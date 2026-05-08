@@ -3,6 +3,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 import {
+  analyzeAudioInputSchema,
+  handleAnalyzeAudio,
+} from "./tools/analyzeAudio.js";
+import {
   generateTextInputSchema,
   handleGenerateText,
 } from "./tools/generateText.js";
@@ -37,6 +41,17 @@ export function createServer(): McpServer {
       inputSchema: generateTextInputSchema,
     },
     async (args) => handleGenerateText(args),
+  );
+
+  server.registerTool(
+    "analyze_audio",
+    {
+      title: "Analyze Audio",
+      description:
+        "Transcribe or analyze a local audio file (mp3, ogg, wav, flac, aiff, aac, m4a) via Gemini. Files <=18 MB are sent inline; larger files are uploaded to the Files API automatically. Default prompt produces a timestamped transcript + summary; override via prompt.",
+      inputSchema: analyzeAudioInputSchema,
+    },
+    async (args) => handleAnalyzeAudio(args),
   );
 
   return server;

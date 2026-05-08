@@ -1,0 +1,11 @@
+feat(audio): add analyze_audio tool with Files API fallback
+
+Accepts mp3, ogg/opus, wav, flac, aiff, aac, m4a. Files at or below 18 MB
+are sent inline as base64; larger files are uploaded through the Gemini
+Files API and polled until ACTIVE before generateContent is invoked.
+
+- src/lib/audio.ts: extension -> mime mapping + threshold constant
+- src/providers/gemini.ts: analyzeAudio with auto inline/upload routing
+- src/tools/analyzeAudio.ts: MCP tool with default transcription prompt
+- src/server.ts: register analyze_audio
+- tests: 20 new vitest cases (mime detection + tool dispatch + error paths)

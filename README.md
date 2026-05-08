@@ -2,7 +2,7 @@
 
 MCP server exposing multimodal models (Gemini, Vertex, OpenRouter) for image, video, and image-generation tasks. Designed to be the shared model gateway across personal projects, used from Claude Code via stdio.
 
-> Status: **M0 — scaffold + `list_models` + `generate_text` against Gemini AI Studio.** See [Roadmap](#roadmap).
+> Status: **M0 + audio analysis** — `list_models`, `generate_text`, `analyze_audio` against Gemini AI Studio. See [Roadmap](#roadmap).
 
 ## Install
 
@@ -37,12 +37,13 @@ Or run directly during development:
 pnpm run dev   # tsx src/server.ts on stdio
 ```
 
-## Tools (M0)
+## Tools
 
 | Tool | Purpose |
 |---|---|
 | `list_models` | List models in the registry, filterable by `capability`, `provider`, `include_paid`. |
 | `generate_text` | Generate text from a Gemini model. Defaults to a cheap text-capable model; accepts explicit `model`, `system`, `temperature`, `max_output_tokens`. |
+| `analyze_audio` | Transcribe or analyze a local audio file (mp3, ogg, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline as base64; larger files upload via the Gemini Files API and are polled until `ACTIVE`. Override the default transcription prompt to summarize, answer questions, identify speakers, etc. |
 
 ## Environment
 
@@ -59,7 +60,8 @@ pnpm run dev   # tsx src/server.ts on stdio
 | M | Scope | Status |
 |---|---|---|
 | M0 | Scaffold + `list_models` + `generate_text` | ✓ |
-| M1 | `analyze_image`, `analyze_video` (sync, short clips) | |
+| M1a | `analyze_audio` (inline + Files API for large files) | ✓ |
+| M1b | `analyze_image`, `analyze_video` (sync, short clips) | |
 | M2 | Async job runner + long video / YouTube analysis | |
 | M3 | `generate_image` + `edit_image` (Imagen + Nano Banana), paid-gating | |
 | M4 | Vertex backend (Veo, restricted Imagen) | |
