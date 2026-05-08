@@ -3,6 +3,10 @@ import { GoogleGenAI } from "@google/genai";
 import { requireGeminiKey } from "../lib/env.js";
 import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
 import { INLINE_IMAGE_THRESHOLD_BYTES } from "../lib/image.js";
+import {
+  INLINE_VIDEO_THRESHOLD_BYTES,
+  VIDEO_PROCESSING_TIMEOUT_MS,
+} from "../lib/video.js";
 
 let _client: GoogleGenAI | null = null;
 
@@ -52,15 +56,20 @@ export interface AnalyzeMediaOptions {
   mimeType: string;
   prompt: string;
   inlineThresholdBytes?: number;
+  processingTimeoutMs?: number;
   temperature?: number;
   maxOutputTokens?: number;
 }
+
+const DEFAULT_PROCESSING_TIMEOUT_MS = 5 * 60_000;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function buildMediaPart(opts: AnalyzeMediaOptions): Promise<any> {
   const client = getGeminiClient();
   const stats = await stat(opts.filePath);
   const threshold = opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES;
+  const timeoutMs =
+    opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
 
   if (stats.size <= threshold) {
     const bytes = await readFile(opts.filePath);
@@ -78,9 +87,9 @@ async function buildMediaPart(opts: AnalyzeMediaOptions): Promise<any> {
   });
   const start = Date.now();
   while (uploaded.state === "PROCESSING") {
-    if (Date.now() - start > 5 * 60_000) {
+    if (Date.now() - start > timeoutMs) {
       throw new Error(
-        `Files API processing timed out after 5 minutes (file: ${uploaded.name}).`,
+        `Files API processing timed out after ${Math.round(timeoutMs / 1000)}s (file: ${uploaded.name}).`,
       );
     }
     await new Promise((r) => setTimeout(r, 2000));
@@ -140,6 +149,18 @@ export async function analyzeImage(
     ...opts,
     inlineThresholdBytes:
       opts.inlineThresholdBytes ?? INLINE_IMAGE_THRESHOLD_BYTES,
+  });
+}
+
+export async function analyzeVideo(
+  opts: AnalyzeMediaOptions,
+): Promise<GenerateResult> {
+  return generateContentWithMedia({
+    ...opts,
+    inlineThresholdBytes:
+      opts.inlineThresholdBytes ?? INLINE_VIDEO_THRESHOLD_BYTES,
+    processingTimeoutMs:
+      opts.processingTimeoutMs ?? VIDEO_PROCESSING_TIMEOUT_MS,
   });
 }
 

@@ -11,6 +11,10 @@ import {
   handleAnalyzeImage,
 } from "./tools/analyzeImage.js";
 import {
+  analyzeVideoConfig,
+  handleAnalyzeVideo,
+} from "./tools/analyzeVideo.js";
+import {
   generateTextConfig,
   handleGenerateText,
 } from "./tools/generateText.js";
@@ -39,6 +43,10 @@ export function createServer(): McpServer {
 
   server.registerTool("analyze_image", analyzeImageConfig, async (args) =>
     handleAnalyzeImage(args),
+  );
+
+  server.registerTool("analyze_video", analyzeVideoConfig, async (args) =>
+    handleAnalyzeVideo(args),
   );
 
   return server;
