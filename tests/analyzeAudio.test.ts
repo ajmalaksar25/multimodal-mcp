@@ -60,19 +60,21 @@ describe("analyze_audio tool", () => {
     );
   });
 
-  it("rejects missing file", async () => {
-    await expect(
-      handleAnalyzeAudio({ audio: "Z:/does-not-exist.mp3" }),
-    ).rejects.toThrow(/not found/i);
+  it("returns isError when file is missing", async () => {
+    const result = await handleAnalyzeAudio({
+      audio: "Z:/does-not-exist.mp3",
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toMatch(/not found/i);
   });
 
-  it("rejects unknown extension when mime_type not provided", async () => {
+  it("returns isError on unknown extension when mime_type not provided", async () => {
     const noExtPath = join(tmpdir(), `mmcp-noext-${Date.now()}.bin`);
     writeFileSync(noExtPath, Buffer.from("data"));
     cleanup.push(noExtPath);
-    await expect(handleAnalyzeAudio({ audio: noExtPath })).rejects.toThrow(
-      /mime type/i,
-    );
+    const result = await handleAnalyzeAudio({ audio: noExtPath });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toMatch(/mime type/i);
   });
 
   it("respects mime_type override on unknown extension", async () => {
@@ -85,10 +87,12 @@ describe("analyze_audio tool", () => {
     );
   });
 
-  it("returns provider text in content and usage in structuredContent", async () => {
+  it("returns provider text in content and full output in structuredContent", async () => {
     const result = await handleAnalyzeAudio({ audio: tempPath });
     expect(result.content[0]?.text).toBe("transcribed: hello world");
     expect(result.structuredContent?.model).toBe("gemini-2.5-flash");
     expect(result.structuredContent?.mime_type).toBe("audio/mpeg");
+    expect(result.structuredContent?.text).toBe("transcribed: hello world");
+    expect(result.isError).toBeUndefined();
   });
 });

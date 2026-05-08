@@ -5,7 +5,7 @@ import { handleGenerateText } from "../src/tools/generateText.js";
 
 async function main(): Promise<void> {
   console.log("--- list_models (default) ---");
-  const list = handleListModels({});
+  const list = await handleListModels({});
   const payload = JSON.parse(list.content[0]?.text ?? "{}");
   console.log(`  ${payload.count} models in registry`);
   for (const m of payload.models) {
