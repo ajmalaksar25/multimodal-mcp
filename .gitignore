@@ -1,0 +1,18 @@
+node_modules/
+dist/
+coverage/
+
+# env
+.env
+.env.local
+.env.*.local
+
+# runtime state (job outputs, usage logs)
+.multimodal-mcp/
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.log
+*.tsbuildinfo

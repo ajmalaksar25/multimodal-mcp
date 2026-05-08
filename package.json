@@ -1,0 +1,51 @@
+{
+  "name": "@ajmalaksar/multimodal-mcp",
+  "version": "0.1.0",
+  "description": "MCP server exposing multimodal models (Gemini, Vertex, OpenRouter) for image, video, and image-generation tasks.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Ajmal Aksar <ajmalaksar25@gmail.com>",
+  "homepage": "https://github.com/ajmalaksar25/multimodal-mcp#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ajmalaksar25/multimodal-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ajmalaksar25/multimodal-mcp/issues"
+  },
+  "keywords": ["mcp", "gemini", "vertex", "openrouter", "multimodal", "claude-code"],
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "multimodal-mcp": "./dist/server.js"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/server.ts",
+    "start": "node dist/server.js",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "pnpm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@google/genai": "^2.0.0",
+    "zod": "^4.4.3",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

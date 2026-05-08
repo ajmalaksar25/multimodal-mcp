@@ -1,0 +1,81 @@
+# multimodal-mcp
+
+MCP server exposing multimodal models (Gemini, Vertex, OpenRouter) for image, video, and image-generation tasks. Designed to be the shared model gateway across personal projects, used from Claude Code via stdio.
+
+> Status: **M0 — scaffold + `list_models` + `generate_text` against Gemini AI Studio.** See [Roadmap](#roadmap).
+
+## Install
+
+```bash
+pnpm install
+cp .env.example .env.local
+# add your Gemini API key from https://aistudio.google.com/app/apikey
+pnpm run build
+```
+
+## Use from Claude Code
+
+Add to your Claude Code MCP config (`~/.claude/mcp.json` or project `.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "multimodal": {
+      "command": "node",
+      "args": ["D:/Ajmal/Projects/multimodal-mcp/dist/server.js"],
+      "env": {
+        "GEMINI_API_KEY": "..."
+      }
+    }
+  }
+}
+```
+
+Or run directly during development:
+
+```bash
+pnpm run dev   # tsx src/server.ts on stdio
+```
+
+## Tools (M0)
+
+| Tool | Purpose |
+|---|---|
+| `list_models` | List models in the registry, filterable by `capability`, `provider`, `include_paid`. |
+| `generate_text` | Generate text from a Gemini model. Defaults to a cheap text-capable model; accepts explicit `model`, `system`, `temperature`, `max_output_tokens`. |
+
+## Environment
+
+| Variable | Required for | Notes |
+|---|---|---|
+| `GEMINI_API_KEY` | M0 (text), M1–M3 (vision/image-gen) | https://aistudio.google.com/app/apikey |
+| `GOOGLE_APPLICATION_CREDENTIALS` | M4 (Vertex backend) | Path to ADC JSON, or use `gcloud auth application-default login` |
+| `GCP_PROJECT_ID` | M4 (Vertex backend) | |
+| `OPENROUTER_API_KEY` | M5 | |
+| `DAILY_BUDGET_USD` | M3+ | Hard cap before paid-model calls are refused |
+
+## Roadmap
+
+| M | Scope | Status |
+|---|---|---|
+| M0 | Scaffold + `list_models` + `generate_text` | ✓ |
+| M1 | `analyze_image`, `analyze_video` (sync, short clips) | |
+| M2 | Async job runner + long video / YouTube analysis | |
+| M3 | `generate_image` + `edit_image` (Imagen + Nano Banana), paid-gating | |
+| M4 | Vertex backend (Veo, restricted Imagen) | |
+| M5 | OpenRouter as a provider | |
+| M6 | Ink TUI (`config`, `models`, `jobs`, `usage`) | |
+| M7 | Public release (npm + README polish) | |
+
+## Development
+
+```bash
+pnpm run dev         # run MCP server via tsx (stdio)
+pnpm test            # vitest
+pnpm run typecheck   # tsc --noEmit
+pnpm run build       # tsc → dist/
+```
+
+## License
+
+MIT — see [LICENSE](./LICENSE).
