@@ -7,6 +7,10 @@ import {
   handleAnalyzeAudio,
 } from "./tools/analyzeAudio.js";
 import {
+  analyzeImageConfig,
+  handleAnalyzeImage,
+} from "./tools/analyzeImage.js";
+import {
   generateTextConfig,
   handleGenerateText,
 } from "./tools/generateText.js";
@@ -31,6 +35,10 @@ export function createServer(): McpServer {
 
   server.registerTool("analyze_audio", analyzeAudioConfig, async (args) =>
     handleAnalyzeAudio(args),
+  );
+
+  server.registerTool("analyze_image", analyzeImageConfig, async (args) =>
+    handleAnalyzeImage(args),
   );
 
   return server;

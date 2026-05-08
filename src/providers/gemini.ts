@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { GoogleGenAI } from "@google/genai";
 import { requireGeminiKey } from "../lib/env.js";
 import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
+import { INLINE_IMAGE_THRESHOLD_BYTES } from "../lib/image.js";
 
 let _client: GoogleGenAI | null = null;
 
@@ -45,7 +46,7 @@ export async function generateText(
   return shapeResult(response, opts.model);
 }
 
-export interface AnalyzeAudioOptions {
+export interface AnalyzeMediaOptions {
   model: string;
   filePath: string;
   mimeType: string;
@@ -55,60 +56,63 @@ export interface AnalyzeAudioOptions {
   maxOutputTokens?: number;
 }
 
-export async function analyzeAudio(
-  opts: AnalyzeAudioOptions,
-): Promise<GenerateResult> {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function buildMediaPart(opts: AnalyzeMediaOptions): Promise<any> {
   const client = getGeminiClient();
   const stats = await stat(opts.filePath);
   const threshold = opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES;
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let audioPart: any;
   if (stats.size <= threshold) {
     const bytes = await readFile(opts.filePath);
-    audioPart = {
+    return {
       inlineData: {
         data: bytes.toString("base64"),
         mimeType: opts.mimeType,
       },
     };
-  } else {
-    let uploaded = await client.files.upload({
-      file: opts.filePath,
-      config: { mimeType: opts.mimeType },
-    });
-    const start = Date.now();
-    while (uploaded.state === "PROCESSING") {
-      if (Date.now() - start > 5 * 60_000) {
-        throw new Error(
-          `Files API processing timed out after 5 minutes (file: ${uploaded.name}).`,
-        );
-      }
-      await new Promise((r) => setTimeout(r, 2000));
-      if (!uploaded.name) {
-        throw new Error("Uploaded file has no name; cannot poll for state.");
-      }
-      uploaded = await client.files.get({ name: uploaded.name });
-    }
-    if (uploaded.state !== "ACTIVE") {
-      throw new Error(
-        `Files API upload did not become ACTIVE; final state: ${uploaded.state ?? "unknown"}.`,
-      );
-    }
-    audioPart = {
-      fileData: {
-        fileUri: uploaded.uri,
-        mimeType: opts.mimeType,
-      },
-    };
   }
 
+  let uploaded = await client.files.upload({
+    file: opts.filePath,
+    config: { mimeType: opts.mimeType },
+  });
+  const start = Date.now();
+  while (uploaded.state === "PROCESSING") {
+    if (Date.now() - start > 5 * 60_000) {
+      throw new Error(
+        `Files API processing timed out after 5 minutes (file: ${uploaded.name}).`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+    if (!uploaded.name) {
+      throw new Error("Uploaded file has no name; cannot poll for state.");
+    }
+    uploaded = await client.files.get({ name: uploaded.name });
+  }
+  if (uploaded.state !== "ACTIVE") {
+    throw new Error(
+      `Files API upload did not become ACTIVE; final state: ${uploaded.state ?? "unknown"}.`,
+    );
+  }
+  return {
+    fileData: {
+      fileUri: uploaded.uri,
+      mimeType: opts.mimeType,
+    },
+  };
+}
+
+async function generateContentWithMedia(
+  opts: AnalyzeMediaOptions,
+): Promise<GenerateResult> {
+  const client = getGeminiClient();
+  const mediaPart = await buildMediaPart(opts);
   const response = await client.models.generateContent({
     model: opts.model,
     contents: [
       {
         role: "user",
-        parts: [audioPart, { text: opts.prompt }],
+        parts: [mediaPart, { text: opts.prompt }],
       },
     ],
     config: {
@@ -118,6 +122,29 @@ export async function analyzeAudio(
   });
   return shapeResult(response, opts.model);
 }
+
+export async function analyzeAudio(
+  opts: AnalyzeMediaOptions,
+): Promise<GenerateResult> {
+  return generateContentWithMedia({
+    ...opts,
+    inlineThresholdBytes:
+      opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES,
+  });
+}
+
+export async function analyzeImage(
+  opts: AnalyzeMediaOptions,
+): Promise<GenerateResult> {
+  return generateContentWithMedia({
+    ...opts,
+    inlineThresholdBytes:
+      opts.inlineThresholdBytes ?? INLINE_IMAGE_THRESHOLD_BYTES,
+  });
+}
+
+// Backwards-compat alias for the old type name.
+export type AnalyzeAudioOptions = AnalyzeMediaOptions;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function shapeResult(response: any, model: string): GenerateResult {
