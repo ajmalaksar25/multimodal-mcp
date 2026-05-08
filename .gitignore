@@ -20,3 +20,4 @@ coverage/
 # scratch
 .commit-msg.tmp
 *.tmp
+.image-models.json

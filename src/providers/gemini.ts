@@ -1,4 +1,5 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { GoogleGenAI } from "@google/genai";
 import { requireGeminiKey } from "../lib/env.js";
 import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
@@ -166,6 +167,84 @@ export async function analyzeVideo(
 
 // Backwards-compat alias for the old type name.
 export type AnalyzeAudioOptions = AnalyzeMediaOptions;
+
+export interface GenerateImageOptions {
+  model: string;
+  prompt: string;
+  outputDir: string;
+  filenameFn: (mimeType: string, index: number) => string;
+  temperature?: number;
+}
+
+export interface GenerateImageResult {
+  model: string;
+  files: Array<{ path: string; mimeType: string; bytes: number }>;
+  text?: string;
+  usage?: {
+    promptTokens?: number;
+    completionTokens?: number;
+  };
+}
+
+export async function generateImage(
+  opts: GenerateImageOptions,
+): Promise<GenerateImageResult> {
+  const client = getGeminiClient();
+  const response = await client.models.generateContent({
+    model: opts.model,
+    contents: opts.prompt,
+    config: {
+      temperature: opts.temperature,
+      responseModalities: ["IMAGE", "TEXT"],
+    },
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any);
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const candidates = (response as any).candidates ?? [];
+  const parts = candidates[0]?.content?.parts ?? [];
+  const files: GenerateImageResult["files"] = [];
+  const texts: string[] = [];
+  let imageIndex = 0;
+
+  for (const part of parts) {
+    if (part.inlineData?.data && part.inlineData?.mimeType) {
+      const buf = Buffer.from(part.inlineData.data, "base64");
+      const filename = opts.filenameFn(part.inlineData.mimeType, imageIndex);
+      const filePath = join(opts.outputDir, filename);
+      await writeFile(filePath, buf);
+      files.push({
+        path: filePath,
+        mimeType: part.inlineData.mimeType,
+        bytes: buf.length,
+      });
+      imageIndex++;
+    } else if (typeof part.text === "string") {
+      texts.push(part.text);
+    }
+  }
+
+  const usageMetadata = (response as { usageMetadata?: unknown })
+    .usageMetadata as
+    | {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+      }
+    | undefined;
+  const usage = usageMetadata
+    ? {
+        promptTokens: usageMetadata.promptTokenCount,
+        completionTokens: usageMetadata.candidatesTokenCount,
+      }
+    : undefined;
+
+  return {
+    model: opts.model,
+    files,
+    text: texts.length > 0 ? texts.join("\n") : undefined,
+    usage,
+  };
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function shapeResult(response: any, model: string): GenerateResult {

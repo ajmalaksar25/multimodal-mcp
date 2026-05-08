@@ -50,6 +50,32 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 2_000_000,
     notes: "Higher quality reasoning, longer context.",
   },
+  {
+    id: "gemini-2.5-flash-image",
+    provider: "gemini",
+    displayName: "Gemini 2.5 Flash Image (Nano Banana)",
+    capabilities: ["image_generation"],
+    costTier: "cheap",
+    notes: "Default image-generation model; cheap text-to-image and edits.",
+  },
+  {
+    id: "nano-banana-pro-preview",
+    provider: "gemini",
+    displayName: "Nano Banana Pro (preview)",
+    capabilities: ["image_generation"],
+    costTier: "paid",
+    notes:
+      "Higher-quality image generation; preview, paid tier. Requires confirm_paid: true.",
+  },
+  {
+    id: "gemini-3-pro-image-preview",
+    provider: "gemini",
+    displayName: "Gemini 3 Pro Image (preview)",
+    capabilities: ["image_generation"],
+    costTier: "paid",
+    notes:
+      "Gemini 3 Pro image generation; preview, paid tier. Requires confirm_paid: true.",
+  },
 ];
 
 export interface ListFilter {
