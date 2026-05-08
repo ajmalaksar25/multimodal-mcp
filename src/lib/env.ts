@@ -1,5 +1,20 @@
-import "dotenv/config";
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { config as loadDotenv } from "dotenv";
 import { z } from "zod";
+
+// Load .env files from the package root regardless of cwd, so the MCP
+// server picks up credentials whether launched via `pnpm dev`, the built
+// `dist/server.js`, or by Claude Code from an arbitrary directory.
+const moduleDir = dirname(fileURLToPath(import.meta.url));
+const packageRoot = resolve(moduleDir, "..", "..");
+for (const name of [".env.local", ".env"]) {
+  const candidate = resolve(packageRoot, name);
+  if (existsSync(candidate)) {
+    loadDotenv({ path: candidate });
+  }
+}
 
 const envSchema = z.object({
   GEMINI_API_KEY: z.string().optional(),

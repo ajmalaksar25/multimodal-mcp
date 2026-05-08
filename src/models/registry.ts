@@ -50,20 +50,6 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 2_000_000,
     notes: "Higher quality reasoning, longer context.",
   },
-  {
-    id: "gemini-2.0-flash",
-    provider: "gemini",
-    displayName: "Gemini 2.0 Flash",
-    capabilities: [
-      "text",
-      "image_understanding",
-      "video_understanding",
-      "audio_understanding",
-    ],
-    costTier: "cheap",
-    contextWindow: 1_000_000,
-    notes: "Stable fast Gemini; fallback if 2.5 unavailable.",
-  },
 ];
 
 export interface ListFilter {
