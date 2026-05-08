@@ -16,3 +16,7 @@ coverage/
 .vscode/
 *.log
 *.tsbuildinfo
+
+# scratch
+.commit-msg.tmp
+*.tmp
