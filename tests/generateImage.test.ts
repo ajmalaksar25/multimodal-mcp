@@ -1,12 +1,16 @@
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as gemini from "../src/providers/gemini.js";
 import { handleGenerateImage } from "../src/tools/generateImage.js";
 
 describe("generate_image tool", () => {
   let spy: ReturnType<typeof vi.spyOn>;
+  const outDir = join(tmpdir(), `mmcp-imgtest-${process.pid}`);
 
   beforeEach(() => {
+    process.env.MULTIMODAL_MCP_OUTPUT_DIR = outDir;
     spy = vi.spyOn(gemini, "generateImage").mockResolvedValue({
       model: "gemini-2.5-flash-image",
       files: [
@@ -23,8 +27,8 @@ describe("generate_image tool", () => {
 
   afterEach(async () => {
     spy.mockRestore();
-    // Clean any directories the tool may have created during default-output-dir tests
-    await rm(".multimodal-mcp", { recursive: true, force: true });
+    delete process.env.MULTIMODAL_MCP_OUTPUT_DIR;
+    await rm(outDir, { recursive: true, force: true });
   });
 
   it("calls provider with prompt and default model", async () => {
@@ -94,19 +98,62 @@ describe("generate_image tool", () => {
     expect(result.content[0]?.text).toContain("C:/tmp/fake-image-001.png");
   });
 
-  it("rejects unknown explicit model from non-gemini provider gracefully", async () => {
-    // unknown model in registry -> falls through, provider call attempted (mocked)
-    // we only assert no crash and no special pre-flight failure
-    spy.mockResolvedValueOnce({
-      model: "fake-vendor-model",
-      files: [
-        { path: "x.png", mimeType: "image/png", bytes: 1 },
-      ],
-    });
+  it("gates an unknown model id behind confirm_paid (unverifiable cost)", async () => {
     const result = await handleGenerateImage({
       prompt: "test",
       model: "fake-vendor-model",
     });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toMatch(/confirm_paid/);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("allows an unknown model id once confirm_paid is set", async () => {
+    spy.mockResolvedValueOnce({
+      model: "fake-vendor-model",
+      files: [{ path: "x.png", mimeType: "image/png", bytes: 1 }],
+    });
+    const result = await handleGenerateImage({
+      prompt: "test",
+      model: "fake-vendor-model",
+      confirm_paid: true,
+    });
     expect(result.isError).toBeUndefined();
+    expect(spy).toHaveBeenCalled();
+  });
+
+  it("loads input_images and passes them for image-to-image", async () => {
+    const refPath = join(tmpdir(), `mmcp-ref-${process.pid}.png`);
+    await writeFile(refPath, Buffer.from("ref-bytes"));
+    try {
+      await handleGenerateImage({
+        prompt: "make it night",
+        input_images: [refPath],
+        aspect_ratio: "16:9",
+      });
+      expect(spy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          inputImages: [
+            {
+              data: Buffer.from("ref-bytes").toString("base64"),
+              mimeType: "image/png",
+            },
+          ],
+          aspectRatio: "16:9",
+        }),
+      );
+    } finally {
+      await rm(refPath, { force: true });
+    }
+  });
+
+  it("errors when an input image is missing", async () => {
+    const result = await handleGenerateImage({
+      prompt: "x",
+      input_images: ["Z:/nope.png"],
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toMatch(/not found/i);
+    expect(spy).not.toHaveBeenCalled();
   });
 });
