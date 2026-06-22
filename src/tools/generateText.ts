@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { defaultModelFor, findModel } from "../models/registry.js";
-import { generateText as providerGenerate } from "../providers/gemini.js";
+import {
+  type Backend,
+  generateText as providerGenerate,
+} from "../providers/gemini.js";
+import { backendInput, errorResult } from "./shared.js";
 
 export const generateTextConfig = {
   title: "Generate Text",
@@ -15,6 +19,7 @@ export const generateTextConfig = {
     system: z.string().optional().describe("Optional system instruction."),
     temperature: z.number().min(0).max(2).optional(),
     max_output_tokens: z.number().int().positive().optional(),
+    backend: backendInput,
   },
   outputSchema: {
     text: z.string(),
@@ -41,6 +46,7 @@ export interface GenerateTextArgs {
   system?: string;
   temperature?: number;
   max_output_tokens?: number;
+  backend?: Backend;
 }
 
 export async function handleGenerateText(args: GenerateTextArgs) {
@@ -52,7 +58,7 @@ export async function handleGenerateText(args: GenerateTextArgs) {
     const entry = findModel(modelId);
     if (entry && entry.provider !== "gemini") {
       return errorResult(
-        `Model ${modelId} is provider ${entry.provider}; only gemini is supported in M0.`,
+        `Model ${modelId} uses provider "${entry.provider}", which is not supported yet (only gemini).`,
       );
     }
     const result = await providerGenerate({
@@ -61,6 +67,7 @@ export async function handleGenerateText(args: GenerateTextArgs) {
       system: args.system,
       temperature: args.temperature,
       maxOutputTokens: args.max_output_tokens,
+      backend: args.backend,
     });
     const output = {
       text: result.text,
@@ -76,11 +83,4 @@ export async function handleGenerateText(args: GenerateTextArgs) {
       `generate_text failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-}
-
-function errorResult(message: string) {
-  return {
-    content: [{ type: "text" as const, text: message }],
-    isError: true,
-  };
 }

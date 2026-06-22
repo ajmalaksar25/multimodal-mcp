@@ -1,9 +1,15 @@
 import { mkdir } from "node:fs/promises";
-import { dirname, isAbsolute, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { homedir } from "node:os";
+import { isAbsolute, resolve } from "node:path";
 
-const moduleDir = dirname(fileURLToPath(import.meta.url));
-const packageRoot = resolve(moduleDir, "..", "..");
+// Default output root: the MULTIMODAL_MCP_OUTPUT_DIR override, else
+// ~/.multimodal-mcp. Never the package dir — that lands in an unwritable
+// node_modules on a published install and is wiped on reinstall.
+function defaultRoot(): string {
+  return (
+    process.env.MULTIMODAL_MCP_OUTPUT_DIR ?? resolve(homedir(), ".multimodal-mcp")
+  );
+}
 
 export async function resolveOutputDir(
   override: string | undefined,
@@ -14,7 +20,7 @@ export async function resolveOutputDir(
       ? isAbsolute(override)
         ? override
         : resolve(process.cwd(), override)
-      : resolve(packageRoot, ".multimodal-mcp", fallbackSubdir);
+      : resolve(defaultRoot(), fallbackSubdir);
   await mkdir(dir, { recursive: true });
   return dir;
 }

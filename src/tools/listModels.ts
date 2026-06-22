@@ -1,9 +1,10 @@
 import { z } from "zod";
 import {
-  listModels,
   type Capability,
+  listModels,
   type Provider,
 } from "../models/registry.js";
+import { errorResult } from "./shared.js";
 
 const capabilityEnum = [
   "text",
@@ -80,14 +81,8 @@ export async function handleListModels(args: ListModelsArgs) {
       structuredContent: output,
     };
   } catch (error) {
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: `list_models failed: ${error instanceof Error ? error.message : String(error)}`,
-        },
-      ],
-      isError: true,
-    };
+    return errorResult(
+      `list_models failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }

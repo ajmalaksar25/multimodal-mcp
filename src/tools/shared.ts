@@ -1,0 +1,130 @@
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
+import { z } from "zod";
+import { detectImageMimeType } from "../lib/image.js";
+import { type Capability, defaultModelFor, findModel } from "../models/registry.js";
+import type {
+  AnalyzeMediaOptions,
+  Backend,
+  GenerateResult,
+} from "../providers/gemini.js";
+
+export function errorResult(message: string) {
+  return {
+    content: [{ type: "text" as const, text: message }],
+    isError: true,
+  };
+}
+
+// Shared tool input for selecting the Google serving backend.
+export const backendInput = z
+  .enum(["gemini", "vertex"])
+  .optional()
+  .describe(
+    "Google backend: 'gemini' (AI Studio, GEMINI_API_KEY) or 'vertex' (Vertex AI, GCP_PROJECT_ID + ADC). Defaults to MULTIMODAL_GOOGLE_BACKEND or 'gemini'.",
+  );
+
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+// Load local image files as base64 inline parts for image-to-image generation.
+// Throws on a missing file or unsupported type (the caller's try/catch reports it).
+export async function loadInlineImages(
+  paths: string[],
+): Promise<Array<{ data: string; mimeType: string }>> {
+  const images: Array<{ data: string; mimeType: string }> = [];
+  for (const p of paths) {
+    const filePath = isAbsolute(p) ? p : resolve(p);
+    if (!existsSync(filePath)) {
+      throw new Error(`Reference image not found: ${filePath}`);
+    }
+    const mimeType = detectImageMimeType(filePath);
+    if (!mimeType) {
+      throw new Error(
+        `Unsupported reference image type: ${filePath}. Supported: jpg, png, webp, gif, heic, heif.`,
+      );
+    }
+    const bytes = await readFile(filePath);
+    images.push({ data: bytes.toString("base64"), mimeType });
+  }
+  return images;
+}
+
+export interface MediaAnalysisArgs {
+  prompt?: string;
+  model?: string;
+  mime_type?: string;
+  temperature?: number;
+  max_output_tokens?: number;
+  backend?: Backend;
+}
+
+export interface MediaAnalysisSpec {
+  toolName: string;
+  mediaNoun: string;
+  capability: Capability;
+  supportedHint: string;
+  detectMime: (filePath: string) => string | null;
+  analyze: (opts: AnalyzeMediaOptions) => Promise<GenerateResult>;
+  defaultPrompt: string;
+}
+
+// Shared body for analyze_audio / analyze_image / analyze_video: resolve the
+// path, detect the mime type, pick a model, then hand off to the provider.
+export async function runMediaAnalysis(
+  rawPath: string,
+  args: MediaAnalysisArgs,
+  spec: MediaAnalysisSpec,
+) {
+  try {
+    const filePath = isAbsolute(rawPath) ? rawPath : resolve(rawPath);
+    if (!existsSync(filePath)) {
+      return errorResult(`${cap(spec.mediaNoun)} file not found: ${filePath}`);
+    }
+
+    const mimeType = args.mime_type ?? spec.detectMime(filePath);
+    if (!mimeType) {
+      return errorResult(
+        `Could not detect ${spec.mediaNoun} mime type from extension. Supported: ${spec.supportedHint}. Pass mime_type explicitly to override.`,
+      );
+    }
+
+    const modelId = args.model ?? defaultModelFor(spec.capability)?.id;
+    if (!modelId) {
+      return errorResult(
+        `No ${spec.mediaNoun}-capable model available in registry.`,
+      );
+    }
+    const entry = findModel(modelId);
+    if (entry && entry.provider !== "gemini") {
+      return errorResult(
+        `Model ${modelId} uses provider "${entry.provider}", which is not supported yet (only gemini).`,
+      );
+    }
+
+    const result = await spec.analyze({
+      model: modelId,
+      filePath,
+      mimeType,
+      prompt: args.prompt ?? spec.defaultPrompt,
+      temperature: args.temperature,
+      maxOutputTokens: args.max_output_tokens,
+      backend: args.backend,
+    });
+
+    return {
+      content: [{ type: "text" as const, text: result.text }],
+      structuredContent: {
+        text: result.text,
+        model: result.model,
+        mime_type: mimeType,
+        file_path: filePath,
+        usage: result.usage,
+      },
+    };
+  } catch (error) {
+    return errorResult(
+      `${spec.toolName} failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
