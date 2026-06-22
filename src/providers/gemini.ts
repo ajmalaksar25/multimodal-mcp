@@ -1,7 +1,7 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { GoogleGenAI } from "@google/genai";
-import { requireGeminiKey } from "../lib/env.js";
+import { GoogleGenAI, type GenerateContentResponse, type Part } from "@google/genai";
+import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
 import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
 import { INLINE_IMAGE_THRESHOLD_BYTES } from "../lib/image.js";
 import {
@@ -9,13 +9,39 @@ import {
   VIDEO_PROCESSING_TIMEOUT_MS,
 } from "../lib/video.js";
 
-let _client: GoogleGenAI | null = null;
+// Both backends use the same @google/genai SDK; only client construction
+// differs (AI Studio uses an API key, Vertex uses project/location + ADC).
+export type Backend = "gemini" | "vertex";
 
-export function getGeminiClient(): GoogleGenAI {
-  if (!_client) {
-    _client = new GoogleGenAI({ apiKey: requireGeminiKey() });
+function defaultBackend(): Backend {
+  return env.MULTIMODAL_GOOGLE_BACKEND === "vertex" ? "vertex" : "gemini";
+}
+
+const _clients: Partial<Record<Backend, GoogleGenAI>> = {};
+
+function buildClient(backend: Backend): GoogleGenAI {
+  if (backend === "vertex") {
+    const { project, location } = requireVertexConfig();
+    return new GoogleGenAI({ vertexai: true, project, location });
   }
-  return _client;
+  return new GoogleGenAI({ apiKey: requireGeminiKey() });
+}
+
+export function getClient(backend: Backend = defaultBackend()): GoogleGenAI {
+  const existing = _clients[backend];
+  if (existing) return existing;
+  const client = buildClient(backend);
+  _clients[backend] = client;
+  return client;
+}
+
+// Test seam: inject a fake client for a backend (or reset with null).
+export function setClient(backend: Backend, client: GoogleGenAI | null): void {
+  if (client) {
+    _clients[backend] = client;
+  } else {
+    delete _clients[backend];
+  }
 }
 
 export interface GenerateTextOptions {
@@ -24,6 +50,7 @@ export interface GenerateTextOptions {
   system?: string;
   temperature?: number;
   maxOutputTokens?: number;
+  backend?: Backend;
 }
 
 export interface GenerateResult {
@@ -38,7 +65,7 @@ export interface GenerateResult {
 export async function generateText(
   opts: GenerateTextOptions,
 ): Promise<GenerateResult> {
-  const client = getGeminiClient();
+  const client = getClient(opts.backend);
   const response = await client.models.generateContent({
     model: opts.model,
     contents: opts.prompt,
@@ -60,13 +87,13 @@ export interface AnalyzeMediaOptions {
   processingTimeoutMs?: number;
   temperature?: number;
   maxOutputTokens?: number;
+  backend?: Backend;
 }
 
 const DEFAULT_PROCESSING_TIMEOUT_MS = 5 * 60_000;
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function buildMediaPart(opts: AnalyzeMediaOptions): Promise<any> {
-  const client = getGeminiClient();
+async function buildMediaPart(opts: AnalyzeMediaOptions): Promise<Part> {
+  const client = getClient(opts.backend);
   const stats = await stat(opts.filePath);
   const threshold = opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES;
   const timeoutMs =
@@ -115,7 +142,7 @@ async function buildMediaPart(opts: AnalyzeMediaOptions): Promise<any> {
 async function generateContentWithMedia(
   opts: AnalyzeMediaOptions,
 ): Promise<GenerateResult> {
-  const client = getGeminiClient();
+  const client = getClient(opts.backend);
   const mediaPart = await buildMediaPart(opts);
   const response = await client.models.generateContent({
     model: opts.model,
@@ -165,15 +192,16 @@ export async function analyzeVideo(
   });
 }
 
-// Backwards-compat alias for the old type name.
-export type AnalyzeAudioOptions = AnalyzeMediaOptions;
-
 export interface GenerateImageOptions {
   model: string;
   prompt: string;
   outputDir: string;
   filenameFn: (mimeType: string, index: number) => string;
   temperature?: number;
+  backend?: Backend;
+  inputImages?: Array<{ data: string; mimeType: string }>;
+  aspectRatio?: string;
+  imageSize?: string;
 }
 
 export interface GenerateImageResult {
@@ -189,20 +217,41 @@ export interface GenerateImageResult {
 export async function generateImage(
   opts: GenerateImageOptions,
 ): Promise<GenerateImageResult> {
-  const client = getGeminiClient();
+  const client = getClient(opts.backend);
+
+  // With reference images, send them as inline parts before the prompt
+  // (image-to-image / editing / composition); otherwise a plain text prompt.
+  const contents =
+    opts.inputImages && opts.inputImages.length > 0
+      ? [
+          {
+            role: "user",
+            parts: [
+              ...opts.inputImages.map((img) => ({
+                inlineData: { data: img.data, mimeType: img.mimeType },
+              })),
+              { text: opts.prompt },
+            ],
+          },
+        ]
+      : opts.prompt;
+
+  const imageConfig =
+    opts.aspectRatio || opts.imageSize
+      ? { aspectRatio: opts.aspectRatio, imageSize: opts.imageSize }
+      : undefined;
+
   const response = await client.models.generateContent({
     model: opts.model,
-    contents: opts.prompt,
+    contents,
     config: {
       temperature: opts.temperature,
       responseModalities: ["IMAGE", "TEXT"],
+      imageConfig,
     },
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  } as any);
+  });
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const candidates = (response as any).candidates ?? [];
-  const parts = candidates[0]?.content?.parts ?? [];
+  const parts = response.candidates?.[0]?.content?.parts ?? [];
   const files: GenerateImageResult["files"] = [];
   const texts: string[] = [];
   let imageIndex = 0;
@@ -224,17 +273,10 @@ export async function generateImage(
     }
   }
 
-  const usageMetadata = (response as { usageMetadata?: unknown })
-    .usageMetadata as
-    | {
-        promptTokenCount?: number;
-        candidatesTokenCount?: number;
-      }
-    | undefined;
-  const usage = usageMetadata
+  const usage = response.usageMetadata
     ? {
-        promptTokens: usageMetadata.promptTokenCount,
-        completionTokens: usageMetadata.candidatesTokenCount,
+        promptTokens: response.usageMetadata.promptTokenCount,
+        completionTokens: response.usageMetadata.candidatesTokenCount,
       }
     : undefined;
 
@@ -246,8 +288,10 @@ export async function generateImage(
   };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function shapeResult(response: any, model: string): GenerateResult {
+function shapeResult(
+  response: GenerateContentResponse,
+  model: string,
+): GenerateResult {
   const text = response.text ?? "";
   const usage = response.usageMetadata
     ? {

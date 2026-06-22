@@ -1,0 +1,215 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as gemini from "../src/providers/gemini.js";
+
+// A minimal fake of the @google/genai client surface the provider uses.
+function fakeClient(overrides: Record<string, unknown> = {}) {
+  return {
+    models: {
+      generateContent: vi.fn().mockResolvedValue({
+        text: "hello",
+        usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 5 },
+      }),
+    },
+    files: {
+      upload: vi.fn(),
+      get: vi.fn(),
+    },
+    ...overrides,
+  } as unknown as ReturnType<typeof gemini.getClient>;
+}
+
+describe("gemini provider", () => {
+  let tmp: string;
+
+  beforeEach(async () => {
+    tmp = await mkdtemp(join(tmpdir(), "mmcp-prov-"));
+  });
+
+  afterEach(async () => {
+    gemini.setClient("gemini", null);
+    gemini.setClient("vertex", null);
+    vi.useRealTimers();
+    await rm(tmp, { recursive: true, force: true });
+  });
+
+  it("routes calls to the requested backend's client", async () => {
+    const geminiClient = fakeClient();
+    const vertexClient = fakeClient();
+    gemini.setClient("gemini", geminiClient);
+    gemini.setClient("vertex", vertexClient);
+
+    await gemini.generateText({
+      model: "gemini-2.5-flash",
+      prompt: "hi",
+      backend: "vertex",
+    });
+
+    expect(vertexClient.models.generateContent).toHaveBeenCalledOnce();
+    expect(geminiClient.models.generateContent).not.toHaveBeenCalled();
+  });
+
+  it("generateText maps text and usage via shapeResult", async () => {
+    const client = fakeClient();
+    gemini.setClient("gemini", client);
+
+    const result = await gemini.generateText({
+      model: "gemini-2.5-flash",
+      prompt: "hi",
+    });
+
+    expect(result.text).toBe("hello");
+    expect(result.usage).toEqual({ promptTokens: 3, completionTokens: 5 });
+    expect(client.models.generateContent).toHaveBeenCalledOnce();
+  });
+
+  it("small files are sent inline as base64, not uploaded", async () => {
+    const client = fakeClient();
+    gemini.setClient("gemini", client);
+
+    const filePath = join(tmp, "small.png");
+    await writeFile(filePath, Buffer.from("tiny-bytes"));
+
+    await gemini.analyzeImage({
+      model: "gemini-2.5-flash",
+      filePath,
+      mimeType: "image/png",
+      prompt: "describe",
+    });
+
+    expect(client.files.upload).not.toHaveBeenCalled();
+    const callArg = (client.models.generateContent as ReturnType<typeof vi.fn>)
+      .mock.calls[0][0];
+    const part = callArg.contents[0].parts[0];
+    expect(part.inlineData.mimeType).toBe("image/png");
+    expect(Buffer.from(part.inlineData.data, "base64").toString()).toBe(
+      "tiny-bytes",
+    );
+  });
+
+  it("large files upload via Files API and poll until ACTIVE", async () => {
+    const upload = vi
+      .fn()
+      .mockResolvedValue({ name: "files/abc", uri: "gs://x", state: "PROCESSING" });
+    const get = vi
+      .fn()
+      .mockResolvedValue({ name: "files/abc", uri: "gs://x", state: "ACTIVE" });
+    const client = fakeClient({ files: { upload, get } });
+    gemini.setClient("gemini", client);
+
+    const filePath = join(tmp, "big.mp4");
+    await writeFile(filePath, Buffer.from("data"));
+
+    await gemini.analyzeVideo({
+      model: "gemini-2.5-flash",
+      filePath,
+      mimeType: "video/mp4",
+      prompt: "describe",
+      inlineThresholdBytes: 0, // force the Files API path
+    });
+
+    expect(upload).toHaveBeenCalledOnce();
+    expect(get).toHaveBeenCalled();
+    const callArg = (client.models.generateContent as ReturnType<typeof vi.fn>)
+      .mock.calls[0][0];
+    expect(callArg.contents[0].parts[0].fileData.fileUri).toBe("gs://x");
+  }, 10000);
+
+  it("throws when an uploaded file never becomes ACTIVE", async () => {
+    const upload = vi
+      .fn()
+      .mockResolvedValue({ name: "files/abc", uri: "gs://x", state: "FAILED" });
+    const client = fakeClient({ files: { upload, get: vi.fn() } });
+    gemini.setClient("gemini", client);
+
+    const filePath = join(tmp, "bad.mp4");
+    await writeFile(filePath, Buffer.from("data"));
+
+    await expect(
+      gemini.analyzeVideo({
+        model: "gemini-2.5-flash",
+        filePath,
+        mimeType: "video/mp4",
+        prompt: "describe",
+        inlineThresholdBytes: 0,
+      }),
+    ).rejects.toThrow(/ACTIVE/);
+  });
+
+  it("generateImage writes returned image parts to disk and parses text", async () => {
+    const pngB64 = Buffer.from("fake-png").toString("base64");
+    const client = fakeClient({
+      models: {
+        generateContent: vi.fn().mockResolvedValue({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { inlineData: { data: pngB64, mimeType: "image/png" } },
+                  { text: "here you go" },
+                ],
+              },
+            },
+          ],
+          usageMetadata: { promptTokenCount: 7, candidatesTokenCount: 11 },
+        }),
+      },
+    });
+    gemini.setClient("gemini", client);
+
+    const result = await gemini.generateImage({
+      model: "gemini-2.5-flash-image",
+      prompt: "a cat",
+      outputDir: tmp,
+      filenameFn: (_mime, i) => `out-${i}.png`,
+    });
+
+    expect(result.files).toHaveLength(1);
+    expect(result.text).toBe("here you go");
+    expect(result.usage).toEqual({ promptTokens: 7, completionTokens: 11 });
+    const written = await readFile(join(tmp, "out-0.png"));
+    expect(written.toString()).toBe("fake-png");
+  });
+
+  it("generateImage sends reference images and imageConfig", async () => {
+    const refB64 = Buffer.from("ref").toString("base64");
+    const client = fakeClient({
+      models: {
+        generateContent: vi.fn().mockResolvedValue({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      data: Buffer.from("out").toString("base64"),
+                      mimeType: "image/png",
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      },
+    });
+    gemini.setClient("gemini", client);
+
+    await gemini.generateImage({
+      model: "gemini-2.5-flash-image",
+      prompt: "make it blue",
+      outputDir: tmp,
+      filenameFn: (_mime, i) => `edit-${i}.png`,
+      inputImages: [{ data: refB64, mimeType: "image/png" }],
+      aspectRatio: "16:9",
+    });
+
+    const arg = (client.models.generateContent as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    expect(arg.contents[0].parts[0].inlineData.data).toBe(refB64);
+    expect(arg.contents[0].parts[1].text).toBe("make it blue");
+    expect(arg.config.imageConfig.aspectRatio).toBe("16:9");
+  });
+});
