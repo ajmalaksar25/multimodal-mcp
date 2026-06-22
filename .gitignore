@@ -21,3 +21,6 @@ coverage/
 .commit-msg.tmp
 *.tmp
 .image-models.json
+
+# machine-local MCP registration (absolute paths)
+.mcp.json
