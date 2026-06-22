@@ -118,7 +118,7 @@ async function cmdLogin(): Promise<void> {
   console.log(`Saved encrypted credentials to ${credentialsPath()}.`);
   if (!process.env.MULTIMODAL_MCP_PASSPHRASE) {
     console.log(
-      "Encrypted with a local key (~/.multimodal-mcp/key). For a portable passphrase, set MULTIMODAL_MCP_PASSPHRASE before login.",
+      "Sealed with a local key file (~/.multimodal-mcp/key) — this prevents accidental leaks (commits, syncs, plaintext config), but the key sits beside the data. For genuine at-rest protection and portability across machines, set MULTIMODAL_MCP_PASSPHRASE before login.",
     );
   }
 }

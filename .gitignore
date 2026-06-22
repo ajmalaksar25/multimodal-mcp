@@ -10,6 +10,9 @@ coverage/
 # runtime state (job outputs, usage logs)
 .multimodal-mcp/
 
+# locally generated images (CLI/MCP test output)
+generated/
+
 # editor / OS
 .DS_Store
 .idea/

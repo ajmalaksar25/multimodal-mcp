@@ -16,8 +16,11 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 
 // Credentials are stored AES-256-GCM encrypted at rest. The key comes from
-// MULTIMODAL_MCP_PASSPHRASE (portable across machines) when set, otherwise from
-// a local 0600 key file — so secrets never sit in plaintext on disk or in config.
+// MULTIMODAL_MCP_PASSPHRASE when set (key never touches disk — genuine at-rest
+// confidentiality, and portable across machines). Without a passphrase, a local
+// 0600 key file is used: that keeps secrets out of plaintext config/commits/syncs,
+// but the key sits beside the ciphertext (and file modes are weak on Windows), so
+// it is leak-prevention, not protection against someone who can read your home dir.
 
 export interface Credentials {
   GEMINI_API_KEY?: string;

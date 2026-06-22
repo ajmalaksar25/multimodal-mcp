@@ -37,7 +37,7 @@ Pick whichever fits — environment variables always win over the stored file.
 multimodal-mcp login        # prompts for backend + key, stores it encrypted
 ```
 
-Credentials are written AES-256-GCM encrypted to `~/.multimodal-mcp/credentials.enc`. By default they're sealed with a local key file (`~/.multimodal-mcp/key`, mode `600`). For a **portable** secret you can carry across machines, set a passphrase first — then only the passphrase is needed to decrypt:
+Credentials are written AES-256-GCM encrypted to `~/.multimodal-mcp/credentials.enc`. By default they're sealed with a local key file (`~/.multimodal-mcp/key`, mode `600`) — that prevents accidental leaks (commits, syncs, plaintext config), but the key sits beside the data, so it's leak-prevention rather than protection against someone who can already read your home directory. For **genuine at-rest confidentiality** and a secret you can carry across machines, set a passphrase first — the key is then never written to disk and only the passphrase decrypts:
 
 ```bash
 export MULTIMODAL_MCP_PASSPHRASE='…'
