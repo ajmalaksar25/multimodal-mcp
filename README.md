@@ -1,62 +1,122 @@
 # multimodal-mcp
 
-MCP server exposing multimodal models (Gemini, Vertex, OpenRouter) for image, video, and image-generation tasks. Designed to be the shared model gateway across personal projects, used from Claude Code via stdio.
+Google's multimodal models (Gemini AI Studio **and** Vertex AI) as an **MCP server** and a **CLI**. Give Claude Code — or any agent that can't see images or generate them — the ability to read images, audio, and video and to create high-quality images with the Nano Banana / Gemini image models.
 
-> Status: **M1 sync + M3 image gen** — `list_models`, `generate_text`, `analyze_audio`, `analyze_image`, `analyze_video`, `generate_image` against Gemini AI Studio. See [Roadmap](#roadmap).
+> Tools: `list_models`, `generate_text`, `analyze_audio`, `analyze_image`, `analyze_video`, `generate_image` — on both the Gemini and Vertex backends. See [Roadmap](#roadmap).
+
+## Why
+
+Coding agents are great at text but often can't *see* a screenshot, read a design, or produce an image asset. Point them at this MCP and they can: describe/transcribe local media, OCR a screenshot, critique a design, and generate or edit images (text-to-image and image-to-image) — all through a small, typed tool surface. The same thing is available as a CLI for your own terminal.
 
 ## Install
 
+From npm (once published):
+
 ```bash
+npm install -g @ajmalaksar/multimodal-mcp   # or: pnpm add -g
+multimodal-mcp --help
+```
+
+From source:
+
+```bash
+git clone https://github.com/ajmalaksar25/multimodal-mcp
+cd multimodal-mcp
 pnpm install
-cp .env.example .env.local
-# add your Gemini API key from https://aistudio.google.com/app/apikey
 pnpm run build
+node dist/cli.js --help
+```
+
+## Credentials
+
+Pick whichever fits — environment variables always win over the stored file.
+
+**Option A — `login` (encrypted at rest):**
+
+```bash
+multimodal-mcp login        # prompts for backend + key, stores it encrypted
+```
+
+Credentials are written AES-256-GCM encrypted to `~/.multimodal-mcp/credentials.enc`. By default they're sealed with a local key file (`~/.multimodal-mcp/key`, mode `600`). For a **portable** secret you can carry across machines, set a passphrase first — then only the passphrase is needed to decrypt:
+
+```bash
+export MULTIMODAL_MCP_PASSPHRASE='…'
+multimodal-mcp login
+```
+
+**Option B — environment variables / `.env.local`:**
+
+```bash
+cp .env.example .env.local   # then fill in GEMINI_API_KEY (gemini) or GCP_PROJECT_ID (vertex)
 ```
 
 ## Use from Claude Code
 
-Add to your Claude Code MCP config (`~/.claude/mcp.json` or project `.mcp.json`):
+Add to your MCP config (`~/.claude/mcp.json` or a project `.mcp.json`):
 
 ```json
 {
   "mcpServers": {
     "multimodal": {
-      "command": "node",
-      "args": ["D:/Ajmal/Projects/multimodal-mcp/dist/server.js"],
-      "env": {
-        "GEMINI_API_KEY": "..."
-      }
+      "command": "multimodal-mcp",
+      "args": ["serve"],
+      "env": { "GEMINI_API_KEY": "..." }
     }
   }
 }
 ```
 
-Or run directly during development:
+From a source checkout, use `"command": "node"`, `"args": ["/path/to/multimodal-mcp/dist/server.js"]`. If you ran `multimodal-mcp login`, drop the `env` block (set `MULTIMODAL_MCP_PASSPHRASE` there instead if you used a passphrase).
+
+## CLI
 
 ```bash
-pnpm run dev   # tsx src/server.ts on stdio
+multimodal-mcp models [--capability c] [--provider p] [--include-paid] [--json]
+multimodal-mcp text "explain this error" [--model m] [--backend gemini|vertex]
+multimodal-mcp analyze ./screenshot.png [--prompt "what's broken?"] [--backend …]
+multimodal-mcp generate "a red bicycle, studio lighting" --out ./assets --aspect 16:9
+multimodal-mcp generate "make the sky purple" --ref ./photo.png            # image-to-image
+multimodal-mcp generate "logo, transparent bg" --model nano-banana-pro-preview --confirm-paid
+multimodal-mcp serve            # run the MCP server over stdio
+multimodal-mcp login | logout   # manage stored credentials
 ```
+
+`analyze` picks image/audio/video by file extension. `generate` saves files and prints their absolute paths. Repeat `--ref` to pass multiple reference images.
 
 ## Tools
 
 | Tool | Purpose |
 |---|---|
 | `list_models` | List models in the registry, filterable by `capability`, `provider`, `include_paid`. |
-| `generate_text` | Generate text from a Gemini model. Defaults to a cheap text-capable model; accepts explicit `model`, `system`, `temperature`, `max_output_tokens`. |
-| `analyze_audio` | Transcribe or analyze a local audio file (mp3, ogg, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline as base64; larger files upload via the Gemini Files API and are polled until `ACTIVE`. Override the default transcription prompt to summarize, answer questions, identify speakers, etc. |
-| `analyze_image` | Describe or analyze a local image (jpg, png, webp, gif, heic, heif). Same inline / Files-API routing as `analyze_audio`. Default prompt produces a thorough description; override for OCR, design critique, screenshot debugging, chart reading, etc. |
-| `analyze_video` | Describe or analyze a local video file (mp4, mov, webm, mpeg, avi, wmv, flv, 3gp). Same inline / Files-API routing, with a 15-min processing-poll timeout since video transcoding/indexing is slow. Default prompt produces a scene-by-scene description with `[MM:SS]` timestamps + summary. |
-| `generate_image` | Generate one or more images from a text prompt via Gemini multimodal output (Nano Banana family). Default model `gemini-2.5-flash-image` (cheap). Paid models (`nano-banana-pro-preview`, `gemini-3-pro-image-preview`) require `confirm_paid: true`. Saves PNG/JPEG/WebP to `<package>/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
+| `generate_text` | Generate text from a Gemini model. Defaults to a cheap text-capable model; accepts `model`, `system`, `temperature`, `max_output_tokens`, `backend`. |
+| `analyze_audio` | Transcribe or analyze a local audio file (mp3, ogg, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline; larger upload via the Gemini Files API and are polled until `ACTIVE`. Override the default transcription prompt as needed. |
+| `analyze_image` | Describe or analyze a local image (jpg, png, webp, gif, heic, heif). Default prompt is a thorough description; override for OCR, design critique, screenshot debugging, chart reading, etc. |
+| `analyze_video` | Describe or analyze a local video (mp4, mov, webm, mpeg, avi, wmv, flv, 3gp), with a 15-min processing-poll timeout. Default prompt is a scene-by-scene description with `[MM:SS]` timestamps + summary. |
+| `generate_image` | Generate or edit images (Nano Banana family). Text-to-image by default; pass `input_images` for image-to-image editing/composition, plus optional `aspect_ratio` / `image_size` (best on the Pro models). Cheap default `gemini-2.5-flash-image`; paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
+
+Every tool also accepts a `backend` arg (`gemini` or `vertex`).
+
+## Backends
+
+Each tool runs against one of two Google backends, chosen per call with `backend` or globally via `MULTIMODAL_GOOGLE_BACKEND`:
+
+- **`gemini`** (default) — Google AI Studio, authenticated with `GEMINI_API_KEY`.
+- **`vertex`** — Vertex AI on Google Cloud, using `GCP_PROJECT_ID` (+ optional `GCP_LOCATION`, default `global`) and Application Default Credentials (`gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` pointing at a service-account JSON).
+
+The same Gemini model ids work on both; choose `vertex` to bill and quota through your Google Cloud project.
 
 ## Environment
 
-| Variable | Required for | Notes |
+| Variable | Backend | Notes |
 |---|---|---|
-| `GEMINI_API_KEY` | M0 (text), M1–M3 (vision/image-gen) | https://aistudio.google.com/app/apikey |
-| `GOOGLE_APPLICATION_CREDENTIALS` | M4 (Vertex backend) | Path to ADC JSON, or use `gcloud auth application-default login` |
-| `GCP_PROJECT_ID` | M4 (Vertex backend) | |
-| `OPENROUTER_API_KEY` | M5 | |
-| `DAILY_BUDGET_USD` | M3+ | Hard cap before paid-model calls are refused |
+| `GEMINI_API_KEY` | gemini | https://aistudio.google.com/app/apikey |
+| `GCP_PROJECT_ID` | vertex | Your Google Cloud project id |
+| `GCP_LOCATION` | vertex | Region; defaults to `global` |
+| `GOOGLE_APPLICATION_CREDENTIALS` | vertex | Service-account JSON path, or use `gcloud auth application-default login` |
+| `MULTIMODAL_GOOGLE_BACKEND` | both | Default backend: `gemini` (default) or `vertex` |
+| `MULTIMODAL_MCP_PASSPHRASE` | both | Passphrase to encrypt/decrypt the stored credentials (optional) |
+| `MULTIMODAL_MCP_HOME` | both | Config dir for credentials (default `~/.multimodal-mcp`) |
+| `MULTIMODAL_MCP_OUTPUT_DIR` | — | Root for generated images (default `~/.multimodal-mcp`) |
 
 ## Roadmap
 
@@ -66,23 +126,26 @@ pnpm run dev   # tsx src/server.ts on stdio
 | M1a | `analyze_audio` (inline + Files API for large files) | ✓ |
 | M1b | `analyze_image` (inline + Files API for large files) | ✓ |
 | M1c | `analyze_video` (sync, short clips, Files API for long ones) | ✓ |
-| M2 | Async job runner + YouTube URL ingestion + long-video pipeline | |
 | M2 | Async job runner + long video / YouTube analysis | |
 | M3 | `generate_image` (Nano Banana family) + paid-gating | ✓ |
-| M3+ | `edit_image` (image-to-image with reference) + budget enforcement | |
-| M4 | Vertex backend (Veo, Imagen via predict API) | |
+| M3+ | image-to-image / reference (`input_images`), aspect ratio & size | ✓ |
+| M3+ | budget enforcement (`DAILY_BUDGET_USD`) | |
+| M4 | Vertex AI backend (Gemini models) | ✓ |
+| M4+ | Vertex Imagen / Veo via predict API | |
 | M5 | OpenRouter as a provider | |
 | M6 | Ink TUI (`config`, `models`, `jobs`, `usage`) | |
-| M7 | Public release (npm + README polish) | |
+| M7 | Public release (npm) | |
 
 ## Development
 
 ```bash
-pnpm run dev         # run MCP server via tsx (stdio)
+pnpm run dev         # run the MCP server via tsx (stdio)
 pnpm test            # vitest
 pnpm run typecheck   # tsc --noEmit
 pnpm run build       # tsc → dist/
 ```
+
+`scripts/smoke.ts` and `scripts/smoke-image.ts` are live checks that hit the real API — run with `pnpm tsx scripts/smoke.ts` and a configured key.
 
 ## License
 

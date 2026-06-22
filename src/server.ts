@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { pathToFileURL } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
@@ -60,13 +61,20 @@ export function createServer(): McpServer {
   return server;
 }
 
-async function main(): Promise<void> {
+export async function runStdioServer(): Promise<void> {
   const server = createServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }
 
-main().catch((err) => {
-  console.error("multimodal-mcp fatal:", err);
-  process.exit(1);
-});
+// Auto-start only when invoked directly (node dist/server.js); importing this
+// module from the CLI must not spawn a second server.
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  runStdioServer().catch((err) => {
+    console.error(
+      "multimodal-mcp fatal:",
+      err instanceof Error ? err.message : err,
+    );
+    process.exit(1);
+  });
+}
