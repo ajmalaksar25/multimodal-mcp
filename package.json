@@ -1,6 +1,6 @@
 {
   "name": "@ajmalaksar/multimodal-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server and CLI exposing Google's multimodal models (Gemini AI Studio and Vertex AI) for image, video, and audio analysis plus image generation — for Claude Code and other agents.",
   "type": "module",
   "license": "MIT",
@@ -13,7 +13,15 @@
   "bugs": {
     "url": "https://github.com/ajmalaksar25/multimodal-mcp/issues"
   },
-  "keywords": ["mcp", "gemini", "vertex", "nano-banana", "multimodal", "image-generation", "claude-code"],
+  "keywords": [
+    "mcp",
+    "gemini",
+    "vertex",
+    "nano-banana",
+    "multimodal",
+    "image-generation",
+    "claude-code"
+  ],
   "engines": {
     "node": ">=20"
   },
@@ -30,7 +38,12 @@
   "publishConfig": {
     "access": "public"
   },
-  "files": ["dist", "README.md", "SKILL.md", "LICENSE"],
+  "files": [
+    "dist",
+    "README.md",
+    "SKILL.md",
+    "LICENSE"
+  ],
   "scripts": {
     "build": "tsc",
     "dev": "tsx src/server.ts",
