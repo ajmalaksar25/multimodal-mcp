@@ -164,3 +164,12 @@ export function estimateCost(
   // Round to micro-dollars so stored/aggregated values stay free of float noise.
   return known ? Math.round(cost * 1_000_000) / 1_000_000 : undefined;
 }
+
+// Compact human label of a model's price, or undefined if it has no price set.
+export function priceLabel(m: ModelEntry): string | undefined {
+  const parts: string[] = [];
+  if (m.pricePer1MInput != null) parts.push(`$${m.pricePer1MInput}/1M in`);
+  if (m.pricePerImage != null) parts.push(`$${m.pricePerImage}/img`);
+  else if (m.pricePer1MOutput != null) parts.push(`$${m.pricePer1MOutput}/1M out`);
+  return parts.length > 0 ? parts.join(", ") : undefined;
+}

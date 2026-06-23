@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import { detectImageMimeType } from "../lib/image.js";
-import { logUsage } from "../lib/usage.js";
+import { checkDailyBudget, logUsage } from "../lib/usage.js";
 import {
   type Capability,
   defaultModelFor,
@@ -22,6 +22,18 @@ export function errorResult(message: string) {
     content: [{ type: "text" as const, text: message }],
     isError: true,
   };
+}
+
+// Refuse a model-invoking call once today's estimated spend hits DAILY_BUDGET_USD.
+// Returns an errorResult to return early, or null to proceed.
+export async function budgetGuard() {
+  const status = await checkDailyBudget();
+  if (status?.exceeded) {
+    return errorResult(
+      `Daily budget reached: ~$${status.spentToday.toFixed(4)} spent today (UTC) ≥ $${status.budget} (DAILY_BUDGET_USD). Raise it or wait until tomorrow.`,
+    );
+  }
+  return null;
 }
 
 // Shared tool input for selecting the Google serving backend.
@@ -108,6 +120,9 @@ export async function runMediaAnalysis(
         `Model ${modelId} uses provider "${entry.provider}", which is not supported yet (only gemini).`,
       );
     }
+
+    const blocked = await budgetGuard();
+    if (blocked) return blocked;
 
     const result = await spec.analyze({
       model: modelId,

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   aggregate,
+  checkDailyBudget,
   logUsage,
   readUsage,
   type UsageRecord,
@@ -35,6 +36,7 @@ describe("usage log", () => {
 
   afterEach(async () => {
     delete process.env.MULTIMODAL_MCP_HOME;
+    delete process.env.DAILY_BUDGET_USD;
     if (prevDisabled === undefined) {
       delete process.env.MULTIMODAL_MCP_NO_USAGE_LOG;
     } else {
@@ -128,6 +130,24 @@ describe("usage log", () => {
     expect(sc.byTool.analyze_image?.calls).toBe(1);
     expect(sc.totalCostUsd).toBeCloseTo(0.078, 6);
   });
+
+  it("checkDailyBudget: null when unset, tracks/exceeds today's spend", async () => {
+    expect(await checkDailyBudget()).toBeNull();
+
+    const today = new Date().toISOString().slice(0, 10);
+    await logUsage(rec({ ts: `${today}T10:00:00.000Z`, costUsd: 0.05 }));
+    // A record from a prior day must not count toward today's budget.
+    await logUsage(rec({ ts: "2020-01-01T10:00:00.000Z", costUsd: 99 }));
+
+    process.env.DAILY_BUDGET_USD = "0.10";
+    let status = await checkDailyBudget();
+    expect(status?.exceeded).toBe(false);
+    expect(status?.spentToday).toBeCloseTo(0.05, 6);
+
+    await logUsage(rec({ ts: `${today}T11:00:00.000Z`, costUsd: 0.06 }));
+    status = await checkDailyBudget();
+    expect(status?.exceeded).toBe(true); // 0.11 >= 0.10
+  });
 });
 
 describe("aggregate", () => {
@@ -163,6 +183,17 @@ describe("aggregate", () => {
     expect(summary.totalCalls).toBe(0);
     expect(summary.since).toBeUndefined();
     expect(summary.byModel).toEqual({});
+    expect(summary.byDay).toEqual({});
+  });
+
+  it("buckets by UTC day", () => {
+    const summary = aggregate([
+      rec({ ts: "2026-06-20T10:00:00.000Z" }),
+      rec({ ts: "2026-06-20T18:00:00.000Z" }),
+      rec({ ts: "2026-06-21T09:00:00.000Z" }),
+    ]);
+    expect(summary.byDay["2026-06-20"]?.calls).toBe(2);
+    expect(summary.byDay["2026-06-21"]?.calls).toBe(1);
   });
 
   it("buckets records missing a dimension under (unknown)", () => {

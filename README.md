@@ -113,10 +113,13 @@ Every model-invoking call appends one JSON line to `~/.multimodal-mcp/usage.json
 
 ```bash
 multimodal-mcp stats                          # totals + per-model / per-tool / per-backend
+multimodal-mcp stats --by-day                  # add a per-day breakdown
 multimodal-mcp stats --since 2026-06-01 --json
 ```
 
-Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only and safe to delete at any time to reset stats. Costs are estimates only — see the per-model prices in `src/models/registry.ts`.
+Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only and safe to delete at any time to reset stats. Costs are estimates only — see the per-model prices in `src/models/registry.ts` (also shown in `multimodal-mcp models`).
+
+**Budget guard:** set `DAILY_BUDGET_USD` and any model-invoking tool/CLI call is refused once today's estimated spend (UTC) reaches it — a lightweight cap built on the same cost estimates. Unset by default (no limit).
 
 ## Environment
 
@@ -131,6 +134,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | `MULTIMODAL_MCP_HOME` | both | Config dir for credentials + usage log (default `~/.multimodal-mcp`) |
 | `MULTIMODAL_MCP_OUTPUT_DIR` | — | Root for generated images (default `~/.multimodal-mcp`) |
 | `MULTIMODAL_MCP_NO_USAGE_LOG` | — | Set to `1` to disable local usage logging |
+| `DAILY_BUDGET_USD` | — | Refuse model calls once today's estimated spend (UTC) reaches this |
 
 ## Roadmap
 
@@ -143,7 +147,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | M2 | Async job runner + long video / YouTube analysis | |
 | M3 | `generate_image` (Nano Banana family) + paid-gating | ✓ |
 | M3+ | image-to-image / reference (`input_images`), aspect ratio & size | ✓ |
-| M3+ | budget enforcement (`DAILY_BUDGET_USD`) | |
+| M3+ | budget enforcement (`DAILY_BUDGET_USD`) | ✓ |
 | M4 | Vertex AI backend (Gemini models) | ✓ |
 | M4+ | Vertex Imagen / Veo via predict API | |
 | M5 | OpenRouter as a provider | |

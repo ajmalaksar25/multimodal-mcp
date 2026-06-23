@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import { resolve } from "node:path";
 import type { Backend } from "../providers/gemini.js";
 import { configDir } from "./credentials.js";
+import { dailyBudgetUsd } from "./env.js";
 
 // One line of usage.jsonl: a single tool call that hit a model.
 export interface UsageRecord {
@@ -110,6 +111,7 @@ export type UsageSummary = {
   byModel: Record<string, GroupStat>;
   byTool: Record<string, GroupStat>;
   byBackend: Record<string, GroupStat>;
+  byDay: Record<string, GroupStat>; // keyed by UTC date (YYYY-MM-DD)
 };
 
 function bump(
@@ -139,6 +141,7 @@ export function aggregate(records: UsageRecord[]): UsageSummary {
     byModel: {},
     byTool: {},
     byBackend: {},
+    byDay: {},
   };
   for (const rec of records) {
     summary.totalCalls++;
@@ -151,6 +154,29 @@ export function aggregate(records: UsageRecord[]): UsageSummary {
     bump(summary.byModel, rec.model ?? "(unknown)", rec);
     bump(summary.byTool, rec.tool ?? "(unknown)", rec);
     bump(summary.byBackend, rec.backend ?? "(unknown)", rec);
+    bump(summary.byDay, rec.ts.slice(0, 10), rec);
   }
   return summary;
+}
+
+export interface BudgetStatus {
+  exceeded: boolean;
+  spentToday: number;
+  budget: number;
+}
+
+// Returns null when no DAILY_BUDGET_USD is configured (zero overhead — no log
+// read). Otherwise sums today's (UTC) estimated spend from the log. Fail-open:
+// a read error returns null so an analytics glitch never blocks a real call.
+export async function checkDailyBudget(): Promise<BudgetStatus | null> {
+  const budget = dailyBudgetUsd();
+  if (budget === undefined) return null;
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    const records = await readUsage({ since: today });
+    const spentToday = records.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
+    return { exceeded: spentToday >= budget, spentToday, budget };
+  } catch {
+    return null;
+  }
 }

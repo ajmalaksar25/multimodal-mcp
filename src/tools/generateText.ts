@@ -6,7 +6,7 @@ import {
   defaultBackend,
   generateText as providerGenerate,
 } from "../providers/gemini.js";
-import { backendInput, errorResult } from "./shared.js";
+import { backendInput, budgetGuard, errorResult } from "./shared.js";
 
 export const generateTextConfig = {
   title: "Generate Text",
@@ -63,6 +63,9 @@ export async function handleGenerateText(args: GenerateTextArgs) {
         `Model ${modelId} uses provider "${entry.provider}", which is not supported yet (only gemini).`,
       );
     }
+    const blocked = await budgetGuard();
+    if (blocked) return blocked;
+
     const result = await providerGenerate({
       model: modelId,
       prompt: args.prompt,

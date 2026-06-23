@@ -5,6 +5,7 @@ import {
   findModel,
   listModels,
   MODELS,
+  priceLabel,
 } from "../src/models/registry.js";
 
 describe("model registry", () => {
@@ -78,5 +79,22 @@ describe("estimateCost", () => {
     expect(
       estimateCost("nano-banana-pro-preview", { imageCount: 1 }),
     ).toBeUndefined();
+  });
+});
+
+describe("priceLabel", () => {
+  it("labels token in/out pricing", () => {
+    const m = findModel("gemini-2.5-flash");
+    expect(m && priceLabel(m)).toBe("$0.3/1M in, $2.5/1M out");
+  });
+
+  it("labels per-image pricing (and omits output tokens)", () => {
+    const m = findModel("gemini-2.5-flash-image");
+    expect(m && priceLabel(m)).toBe("$0.3/1M in, $0.039/img");
+  });
+
+  it("returns undefined for an unpriced model", () => {
+    const m = findModel("nano-banana-pro-preview");
+    expect(m && priceLabel(m)).toBeUndefined();
   });
 });

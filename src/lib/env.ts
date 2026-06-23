@@ -22,6 +22,7 @@ const envSchema = z.object({
   GCP_PROJECT_ID: z.string().optional(),
   GCP_LOCATION: z.string().optional(),
   MULTIMODAL_GOOGLE_BACKEND: z.enum(["gemini", "vertex"]).optional(),
+  DAILY_BUDGET_USD: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -30,6 +31,15 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
+
+// Read live from process.env (not the cached parse) so it can be set per-call
+// or in tests. Returns undefined unless a positive finite number is configured.
+export function dailyBudgetUsd(): number | undefined {
+  const raw = process.env.DAILY_BUDGET_USD;
+  if (!raw) return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
 
 // Encrypted store is consulted only when an env var is absent, so env always wins.
 let _stored: Credentials | null = null;

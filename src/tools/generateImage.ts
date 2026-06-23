@@ -11,7 +11,12 @@ import {
   defaultBackend,
   generateImage,
 } from "../providers/gemini.js";
-import { backendInput, errorResult, loadInlineImages } from "./shared.js";
+import {
+  backendInput,
+  budgetGuard,
+  errorResult,
+  loadInlineImages,
+} from "./shared.js";
 
 export const generateImageConfig = {
   title: "Generate Image",
@@ -131,6 +136,9 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
           : `Model ${modelId} is not in the registry, so its cost can't be verified. Re-call with confirm_paid: true to proceed.`,
       );
     }
+
+    const blocked = await budgetGuard();
+    if (blocked) return blocked;
 
     const outputDir = await resolveOutputDir(args.output_dir, "images");
     const inputImages = args.input_images?.length

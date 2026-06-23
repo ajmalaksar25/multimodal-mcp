@@ -36,6 +36,7 @@ export const getUsageStatsConfig = {
     byModel: z.record(z.string(), groupStat),
     byTool: z.record(z.string(), groupStat),
     byBackend: z.record(z.string(), groupStat),
+    byDay: z.record(z.string(), groupStat),
   },
   annotations: {
     title: "Get Usage Stats",

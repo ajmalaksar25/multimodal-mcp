@@ -9,10 +9,16 @@ import {
   loadStoredCredentials,
   saveCredentials,
 } from "./lib/credentials.js";
+import { dailyBudgetUsd } from "./lib/env.js";
 import { detectImageMimeType } from "./lib/image.js";
 import { aggregate, type GroupStat, readUsage } from "./lib/usage.js";
 import { detectVideoMimeType } from "./lib/video.js";
-import type { Capability, Provider } from "./models/registry.js";
+import {
+  type Capability,
+  findModel,
+  priceLabel,
+  type Provider,
+} from "./models/registry.js";
 import type { Backend } from "./providers/gemini.js";
 import { runStdioServer } from "./server.js";
 import { handleAnalyzeAudio } from "./tools/analyzeAudio.js";
@@ -40,12 +46,13 @@ Commands:
   generate <prompt> [--out dir] [--model m] [--backend b] [--ref path]...
            [--aspect 16:9] [--size 2K] [--confirm-paid]
                                  Generate or edit an image (repeat --ref for image-to-image)
-  stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--json]
+  stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--by-day] [--json]
                                  Show local usage: calls, tokens, and estimated cost
 
 Backends: gemini (default; GEMINI_API_KEY) or vertex (GCP_PROJECT_ID + ADC).
 Set MULTIMODAL_GOOGLE_BACKEND to change the default for every command.
 Usage is logged locally to ~/.multimodal-mcp/usage.jsonl (set MULTIMODAL_MCP_NO_USAGE_LOG=1 to disable).
+Set DAILY_BUDGET_USD to refuse model calls once today's estimated spend reaches it.
 `;
 
 interface CliResult {
@@ -202,8 +209,10 @@ async function cmdModels(values: Values): Promise<void> {
     | undefined;
   if (!sc) return;
   for (const m of sc.models) {
+    const entry = findModel(m.id);
+    const price = entry && priceLabel(entry);
     console.log(
-      `${m.id}  [${m.provider}, ${m.costTier}]  ${m.capabilities.join(", ")}`,
+      `${m.id}  [${m.provider}, ${m.costTier}]  ${m.capabilities.join(", ")}${price ? `  ~${price}` : ""}`,
     );
   }
   console.log(`\n${sc.count} models`);
@@ -273,8 +282,11 @@ function printGroup(
   title: string,
   group: Record<string, GroupStat>,
   withDetail: boolean,
+  sortByKey = false,
 ): void {
-  const rows = Object.entries(group).sort((a, b) => b[1].calls - a[1].calls);
+  const rows = Object.entries(group).sort((a, b) =>
+    sortByKey ? a[0].localeCompare(b[0]) : b[1].calls - a[1].calls,
+  );
   if (rows.length === 0) return;
   const keyW = Math.max(...rows.map(([k]) => k.length));
   console.log(`\n${title}`);
@@ -314,9 +326,18 @@ async function cmdStats(values: Values): Promise<void> {
   if (summary.callsWithoutCost > 0) {
     console.log(`(${summary.callsWithoutCost} call(s) have no price data)`);
   }
+  const budget = dailyBudgetUsd();
+  if (budget !== undefined) {
+    const today = new Date().toISOString().slice(0, 10);
+    const spent = summary.byDay[today]?.costUsd ?? 0;
+    console.log(
+      `Daily budget: ${fmtUsd(budget)} — ~${fmtUsd(spent)} spent today (${today})`,
+    );
+  }
   printGroup("By model", summary.byModel, true);
   printGroup("By tool", summary.byTool, false);
   printGroup("By backend", summary.byBackend, false);
+  if (values["by-day"]) printGroup("By day", summary.byDay, true, true);
 }
 
 function parse() {
@@ -336,6 +357,7 @@ function parse() {
       "include-paid": { type: "boolean" },
       since: { type: "string" },
       until: { type: "string" },
+      "by-day": { type: "boolean" },
       json: { type: "boolean" },
       help: { type: "boolean" },
     },
