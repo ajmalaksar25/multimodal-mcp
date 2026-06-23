@@ -81,7 +81,8 @@ multimodal-mcp analyze ./screenshot.png [--prompt "what's broken?"] [--backend �
 multimodal-mcp generate "a red bicycle, studio lighting" --out ./assets --aspect 16:9
 multimodal-mcp generate "make the sky purple" --ref ./photo.png            # image-to-image
 multimodal-mcp generate "logo, transparent bg" --model nano-banana-pro-preview --confirm-paid
-multimodal-mcp stats [--since 2026-06-01] [--until 2026-06-30] [--json]
+multimodal-mcp stats [--since 2026-06-01] [--until 2026-06-30] [--by-day] [--json]
+multimodal-mcp dashboard --open                            # live usage web UI on localhost
 multimodal-mcp serve            # run the MCP server over stdio
 multimodal-mcp login | logout   # manage stored credentials
 ```
@@ -119,7 +120,10 @@ Every model-invoking call appends one JSON line to `~/.multimodal-mcp/usage.json
 multimodal-mcp stats                          # totals + per-model / per-tool / per-backend
 multimodal-mcp stats --by-day                  # add a per-day breakdown
 multimodal-mcp stats --since 2026-06-01 --json
+multimodal-mcp dashboard --open                # live web UI (localhost, auto-refreshes)
 ```
+
+`dashboard` serves a single self-contained page (no framework/build/CDN — just `node:http`) on `127.0.0.1` that visualizes the same data over time; it stays up until Ctrl+C.
 
 Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only and safe to delete at any time to reset stats. Costs are estimates only — see the per-model prices in `src/models/registry.ts` (also shown in `multimodal-mcp models`).
 
@@ -155,7 +159,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | M4 | Vertex AI backend (Gemini models) | ✓ |
 | M4+ | Vertex Imagen / Veo via predict API | |
 | M5 | OpenRouter as a provider | |
-| M6− | Usage logging + `stats` CLI / `get_usage_stats` tool (foundation for the TUI) | ✓ |
+| M6− | Usage logging + `stats` CLI / `get_usage_stats` tool + budget guard + web `dashboard` | ✓ |
 | M6 | Ink TUI (`config`, `models`, `jobs`, `usage`) | |
 | M7 | Public release (npm) | |
 

@@ -10,6 +10,7 @@ import {
   loadStoredCredentials,
   saveCredentials,
 } from "./lib/credentials.js";
+import { startDashboard } from "./lib/dashboard.js";
 import { dailyBudgetUsd } from "./lib/env.js";
 import { detectImageMimeType } from "./lib/image.js";
 import { aggregate, type GroupStat, readUsage } from "./lib/usage.js";
@@ -49,6 +50,8 @@ Commands:
                                  Generate or edit an image (repeat --ref for image-to-image)
   stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--by-day] [--json]
                                  Show local usage: calls, tokens, and estimated cost
+  dashboard [--port 7777] [--open]
+                                 Serve the usage dashboard (local web UI) until Ctrl+C
 
 Backends: gemini (default; GEMINI_API_KEY) or vertex (GCP_PROJECT_ID + ADC).
 Set MULTIMODAL_GOOGLE_BACKEND to change the default for every command.
@@ -341,6 +344,15 @@ export async function cmdStats(values: Values): Promise<void> {
   if (values["by-day"]) printGroup("By day", summary.byDay, true, true);
 }
 
+async function cmdDashboard(values: Values): Promise<void> {
+  const port = values.port ? Number(values.port) : undefined;
+  if (port !== undefined && !Number.isInteger(port)) {
+    fail(`Invalid --port: ${values.port}`);
+  }
+  await startDashboard({ port, open: Boolean(values.open) });
+  // The HTTP server keeps the process alive until Ctrl+C.
+}
+
 function parse() {
   return parseArgs({
     allowPositionals: true,
@@ -359,6 +371,8 @@ function parse() {
       since: { type: "string" },
       until: { type: "string" },
       "by-day": { type: "boolean" },
+      port: { type: "string" },
+      open: { type: "boolean" },
       json: { type: "boolean" },
       help: { type: "boolean" },
     },
@@ -400,6 +414,9 @@ async function main(): Promise<void> {
       break;
     case "stats":
       await cmdStats(values);
+      break;
+    case "dashboard":
+      await cmdDashboard(values);
       break;
     default:
       fail(`Unknown command: ${cmd}\n\n${HELP}`);
