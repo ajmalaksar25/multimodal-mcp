@@ -90,9 +90,11 @@ describe("gemini provider", () => {
   });
 
   it("large files upload via Files API and poll until ACTIVE", async () => {
-    const upload = vi
-      .fn()
-      .mockResolvedValue({ name: "files/abc", uri: "gs://x", state: "PROCESSING" });
+    const upload = vi.fn().mockResolvedValue({
+      name: "files/abc",
+      uri: "gs://x",
+      state: "PROCESSING",
+    });
     const get = vi
       .fn()
       .mockResolvedValue({ name: "files/abc", uri: "gs://x", state: "ACTIVE" });

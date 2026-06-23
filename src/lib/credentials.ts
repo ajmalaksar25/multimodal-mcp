@@ -5,7 +5,6 @@ import {
   scryptSync,
 } from "node:crypto";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -29,7 +28,9 @@ export interface Credentials {
 }
 
 export function configDir(): string {
-  return process.env.MULTIMODAL_MCP_HOME ?? resolve(homedir(), ".multimodal-mcp");
+  return (
+    process.env.MULTIMODAL_MCP_HOME ?? resolve(homedir(), ".multimodal-mcp")
+  );
 }
 
 export function credentialsPath(): string {
@@ -71,8 +72,15 @@ function deriveKey(salt: Buffer, scryptN: number): Buffer {
 function encrypt(plaintext: string): Buffer {
   const salt = randomBytes(16);
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", deriveKey(salt, SCRYPT_N_V2), iv);
-  const data = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const cipher = createCipheriv(
+    "aes-256-gcm",
+    deriveKey(salt, SCRYPT_N_V2),
+    iv,
+  );
+  const data = Buffer.concat([
+    cipher.update(plaintext, "utf8"),
+    cipher.final(),
+  ]);
   return Buffer.concat([
     Buffer.from([FORMAT_VERSION]),
     salt,
@@ -87,9 +95,15 @@ function decryptAt(buf: Buffer, offset: number, scryptN: number): string {
   const iv = buf.subarray(offset + 16, offset + 28);
   const tag = buf.subarray(offset + 28, offset + 44);
   const data = buf.subarray(offset + 44);
-  const decipher = createDecipheriv("aes-256-gcm", deriveKey(salt, scryptN), iv);
+  const decipher = createDecipheriv(
+    "aes-256-gcm",
+    deriveKey(salt, scryptN),
+    iv,
+  );
   decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
+  return Buffer.concat([decipher.update(data), decipher.final()]).toString(
+    "utf8",
+  );
 }
 
 function decrypt(buf: Buffer): string {

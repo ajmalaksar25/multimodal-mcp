@@ -28,10 +28,7 @@ import {
   getUsageStatsConfig,
   handleGetUsageStats,
 } from "./tools/getUsageStats.js";
-import {
-  handleListModels,
-  listModelsConfig,
-} from "./tools/listModels.js";
+import { handleListModels, listModelsConfig } from "./tools/listModels.js";
 
 // Single source of truth for the version: read package.json at runtime so the
 // reported MCP server version can never drift from the published package.

@@ -1,8 +1,12 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { GoogleGenAI, type GenerateContentResponse, type Part } from "@google/genai";
-import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
+import {
+  type GenerateContentResponse,
+  GoogleGenAI,
+  type Part,
+} from "@google/genai";
 import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
+import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
 import { INLINE_IMAGE_THRESHOLD_BYTES } from "../lib/image.js";
 import {
   INLINE_VIDEO_THRESHOLD_BYTES,
@@ -96,8 +100,7 @@ async function buildMediaPart(opts: AnalyzeMediaOptions): Promise<Part> {
   const client = getClient(opts.backend);
   const stats = await stat(opts.filePath);
   const threshold = opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES;
-  const timeoutMs =
-    opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
+  const timeoutMs = opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
 
   if (stats.size <= threshold) {
     const bytes = await readFile(opts.filePath);

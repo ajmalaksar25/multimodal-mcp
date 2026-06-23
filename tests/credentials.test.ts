@@ -33,7 +33,9 @@ describe("credentials store", () => {
     process.env.MULTIMODAL_MCP_PASSPHRASE = "correct horse";
     saveCredentials({ GEMINI_API_KEY: "secret-key-123" });
 
-    expect(loadStoredCredentials()).toEqual({ GEMINI_API_KEY: "secret-key-123" });
+    expect(loadStoredCredentials()).toEqual({
+      GEMINI_API_KEY: "secret-key-123",
+    });
     const onDisk = await readFile(credentialsPath());
     expect(onDisk.toString("utf8")).not.toContain("secret-key-123");
   });

@@ -4,8 +4,8 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { detectAudioMimeType } from "./lib/audio.js";
 import {
-  clearCredentials,
   type Credentials,
+  clearCredentials,
   credentialsPath,
   loadStoredCredentials,
   saveCredentials,
@@ -18,8 +18,8 @@ import { detectVideoMimeType } from "./lib/video.js";
 import {
   type Capability,
   findModel,
-  priceLabel,
   type Provider,
+  priceLabel,
 } from "./models/registry.js";
 import type { Backend } from "./providers/gemini.js";
 import { runStdioServer } from "./server.js";
@@ -105,7 +105,10 @@ async function cmdLogin(): Promise<void> {
   // Interactive: readline with masked secret entry. Piped: read all of stdin
   // once and answer prompts in order (buffered-line races make sequential
   // readline questions unreliable on a non-TTY stream).
-  const prompts = makePrompter(interactive, interactive ? [] : await readAllStdinLines());
+  const prompts = makePrompter(
+    interactive,
+    interactive ? [] : await readAllStdinLines(),
+  );
 
   try {
     const creds: Credentials = { ...safeLoad() };
@@ -223,7 +226,8 @@ export async function cmdModels(values: Values): Promise<void> {
 }
 
 async function cmdText(prompt: string, values: Values): Promise<void> {
-  if (!prompt) fail("Usage: multimodal-mcp text <prompt> [--model m] [--backend b]");
+  if (!prompt)
+    fail("Usage: multimodal-mcp text <prompt> [--model m] [--backend b]");
   emit(
     (await handleGenerateText({
       prompt,
@@ -233,9 +237,14 @@ async function cmdText(prompt: string, values: Values): Promise<void> {
   );
 }
 
-async function cmdAnalyze(file: string | undefined, values: Values): Promise<void> {
+async function cmdAnalyze(
+  file: string | undefined,
+  values: Values,
+): Promise<void> {
   if (!file) {
-    fail("Usage: multimodal-mcp analyze <file> [--prompt p] [--model m] [--backend b]");
+    fail(
+      "Usage: multimodal-mcp analyze <file> [--prompt p] [--model m] [--backend b]",
+    );
   }
   const common = {
     prompt: values.prompt,
@@ -244,11 +253,20 @@ async function cmdAnalyze(file: string | undefined, values: Values): Promise<voi
   };
   let result: CliResult;
   if (detectImageMimeType(file)) {
-    result = (await handleAnalyzeImage({ image: file, ...common })) as CliResult;
+    result = (await handleAnalyzeImage({
+      image: file,
+      ...common,
+    })) as CliResult;
   } else if (detectAudioMimeType(file)) {
-    result = (await handleAnalyzeAudio({ audio: file, ...common })) as CliResult;
+    result = (await handleAnalyzeAudio({
+      audio: file,
+      ...common,
+    })) as CliResult;
   } else if (detectVideoMimeType(file)) {
-    result = (await handleAnalyzeVideo({ video: file, ...common })) as CliResult;
+    result = (await handleAnalyzeVideo({
+      video: file,
+      ...common,
+    })) as CliResult;
   } else {
     fail(
       `Unsupported file type by extension: ${file}. Supported: image, audio, or video. Use the MCP tools with mime_type to override.`,
@@ -258,7 +276,8 @@ async function cmdAnalyze(file: string | undefined, values: Values): Promise<voi
 }
 
 async function cmdGenerate(prompt: string, values: Values): Promise<void> {
-  if (!prompt) fail("Usage: multimodal-mcp generate <prompt> [--ref path]... [options]");
+  if (!prompt)
+    fail("Usage: multimodal-mcp generate <prompt> [--ref path]... [options]");
   const result = (await handleGenerateImage({
     prompt,
     model: values.model,
@@ -296,7 +315,9 @@ function printGroup(
   console.log(`\n${title}`);
   for (const [key, g] of rows) {
     if (!withDetail) {
-      console.log(`  ${key.padEnd(keyW)}  ${String(g.calls).padStart(4)} calls`);
+      console.log(
+        `  ${key.padEnd(keyW)}  ${String(g.calls).padStart(4)} calls`,
+      );
       continue;
     }
     const tokens = g.promptTokens + g.completionTokens;

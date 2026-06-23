@@ -7,7 +7,8 @@ import { isAbsolute, resolve } from "node:path";
 // node_modules on a published install and is wiped on reinstall.
 function defaultRoot(): string {
   return (
-    process.env.MULTIMODAL_MCP_OUTPUT_DIR ?? resolve(homedir(), ".multimodal-mcp")
+    process.env.MULTIMODAL_MCP_OUTPUT_DIR ??
+    resolve(homedir(), ".multimodal-mcp")
   );
 }
 

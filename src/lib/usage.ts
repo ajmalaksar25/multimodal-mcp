@@ -1,7 +1,7 @@
 import { createReadStream, existsSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
-import { createInterface } from "node:readline";
 import { resolve } from "node:path";
+import { createInterface } from "node:readline";
 import type { Backend } from "../providers/gemini.js";
 import { configDir } from "./credentials.js";
 import { dailyBudgetUsd } from "./env.js";
@@ -119,12 +119,11 @@ function bump(
   key: string,
   rec: UsageRecord,
 ): void {
-  const g = (group[key] ??= {
-    calls: 0,
-    promptTokens: 0,
-    completionTokens: 0,
-    costUsd: 0,
-  });
+  let g = group[key];
+  if (!g) {
+    g = { calls: 0, promptTokens: 0, completionTokens: 0, costUsd: 0 };
+    group[key] = g;
+  }
   g.calls++;
   g.promptTokens += rec.promptTokens ?? 0;
   g.completionTokens += rec.completionTokens ?? 0;

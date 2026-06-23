@@ -5,7 +5,11 @@ import {
   timestampedFilename,
 } from "../lib/output.js";
 import { logUsage } from "../lib/usage.js";
-import { defaultModelFor, estimateCost, findModel } from "../models/registry.js";
+import {
+  defaultModelFor,
+  estimateCost,
+  findModel,
+} from "../models/registry.js";
 import {
   type Backend,
   defaultBackend,

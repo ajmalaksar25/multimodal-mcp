@@ -30,9 +30,9 @@ describe("dashboard server", () => {
     const server = await startDashboard({ port: 0 });
     try {
       const { port } = server.address() as AddressInfo;
-      const stats = await fetch(
-        `http://127.0.0.1:${port}/api/stats`,
-      ).then((r) => r.json());
+      const stats = await fetch(`http://127.0.0.1:${port}/api/stats`).then(
+        (r) => r.json(),
+      );
       expect(stats.totalCalls).toBe(1);
       expect(stats.byModel["gemini-2.5-flash-image"].calls).toBe(1);
       expect(stats.byDay["2026-06-20"].calls).toBe(1);

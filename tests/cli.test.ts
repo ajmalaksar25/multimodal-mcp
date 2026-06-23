@@ -25,11 +25,9 @@ describe("asBackend", () => {
   });
 
   it("exits on an invalid backend", () => {
-    const exit = vi
-      .spyOn(process, "exit")
-      .mockImplementation((code) => {
-        throw new Error(`exit ${code}`);
-      });
+    const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(() => asBackend("nope")).toThrow("exit 1");
     exit.mockRestore();

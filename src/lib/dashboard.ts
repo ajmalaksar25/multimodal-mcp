@@ -68,7 +68,11 @@ load();setInterval(load,5000);$('auto').textContent='· auto-refreshes every 5s'
 
 function openBrowser(url: string): void {
   const isWin = process.platform === "win32";
-  const cmd = isWin ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
+  const cmd = isWin
+    ? "cmd"
+    : process.platform === "darwin"
+      ? "open"
+      : "xdg-open";
   const args = isWin ? ["/c", "start", "", url] : [url];
   try {
     spawn(cmd, args, { stdio: "ignore", detached: true }).unref();
@@ -92,7 +96,9 @@ export async function startDashboard(
       try {
         const summary = aggregate(await readUsage());
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ...summary, budget: dailyBudgetUsd() ?? null }));
+        res.end(
+          JSON.stringify({ ...summary, budget: dailyBudgetUsd() ?? null }),
+        );
       } catch (error) {
         res.writeHead(500, { "content-type": "application/json" });
         res.end(JSON.stringify({ error: String(error) }));

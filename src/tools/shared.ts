@@ -198,7 +198,9 @@ export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
       model: z
         .string()
         .optional()
-        .describe(`Model id. Defaults to a cheap ${spec.mediaNoun}-capable model.`),
+        .describe(
+          `Model id. Defaults to a cheap ${spec.mediaNoun}-capable model.`,
+        ),
       mime_type: z
         .string()
         .optional()

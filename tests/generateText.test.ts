@@ -19,9 +19,7 @@ describe("generate_text tool", () => {
 
   it("uses default model when none provided", async () => {
     const result = await handleGenerateText({ prompt: "hi" });
-    expect(spy).toHaveBeenCalledWith(
-      expect.objectContaining({ prompt: "hi" }),
-    );
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ prompt: "hi" }));
     expect(result.content[0]?.text).toBe("mocked response");
     expect(result.structuredContent?.model).toBe("gemini-2.5-flash");
   });
