@@ -44,11 +44,15 @@ export MULTIMODAL_MCP_PASSPHRASE='…'
 multimodal-mcp login
 ```
 
+On Windows the `600` file mode is only weakly enforced, so prefer passphrase mode there — and whenever credentials travel between machines (the local key file doesn't, and shouldn't, travel). Passphrase keys are derived with scrypt (N=2¹⁶); the on-disk format is versioned, so existing stores keep working across upgrades.
+
 **Option B — environment variables / `.env.local`:**
 
 ```bash
 cp .env.example .env.local   # then fill in GEMINI_API_KEY (gemini) or GCP_PROJECT_ID (vertex)
 ```
+
+> **Trust boundary:** the analyze tools read, and `generate_image` writes to, any path the server's OS user can access — `output_dir` and `input_images` are **not** sandboxed. Run the server as a user with appropriately scoped permissions and treat tool arguments from untrusted callers accordingly.
 
 ## Use from Claude Code
 

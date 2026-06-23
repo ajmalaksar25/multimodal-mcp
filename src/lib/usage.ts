@@ -32,7 +32,7 @@ function loggingDisabled(): boolean {
 export async function logUsage(rec: UsageRecord): Promise<void> {
   if (loggingDisabled()) return;
   try {
-    await mkdir(configDir(), { recursive: true });
+    await mkdir(configDir(), { recursive: true, mode: 0o700 });
     await appendFile(usageLogPath(), `${JSON.stringify(rec)}\n`, "utf8");
   } catch {
     // ignore — never surface a logging error to the caller

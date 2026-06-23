@@ -40,17 +40,30 @@ function keyFilePath(): string {
   return resolve(configDir(), "key");
 }
 
-function deriveKey(salt: Buffer): Buffer {
+// Format version 2 raised the scrypt cost (N=2^16) and prefixes a version byte.
+// v1 stores (no byte, scrypt default N=16384) are still read so upgrading the
+// package never locks anyone out of an existing credentials.enc.
+const FORMAT_VERSION = 2;
+const SCRYPT_N_V2 = 2 ** 16;
+const SCRYPT_N_V1 = 16384;
+const SCRYPT_MAXMEM = 128 * 1024 * 1024; // N=2^16 needs ~64 MB, above the 32 MB default
+
+function deriveKey(salt: Buffer, scryptN: number): Buffer {
   const passphrase = process.env.MULTIMODAL_MCP_PASSPHRASE;
   if (passphrase) {
-    return scryptSync(passphrase, salt, 32);
+    return scryptSync(passphrase, salt, 32, {
+      N: scryptN,
+      r: 8,
+      p: 1,
+      maxmem: SCRYPT_MAXMEM,
+    });
   }
   const keyPath = keyFilePath();
   if (existsSync(keyPath)) {
     return readFileSync(keyPath);
   }
   const key = randomBytes(32);
-  mkdirSync(configDir(), { recursive: true });
+  mkdirSync(configDir(), { recursive: true, mode: 0o700 });
   writeFileSync(keyPath, key, { mode: 0o600 });
   return key;
 }
@@ -58,23 +71,42 @@ function deriveKey(salt: Buffer): Buffer {
 function encrypt(plaintext: string): Buffer {
   const salt = randomBytes(16);
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", deriveKey(salt), iv);
+  const cipher = createCipheriv("aes-256-gcm", deriveKey(salt, SCRYPT_N_V2), iv);
   const data = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
-  return Buffer.concat([salt, iv, cipher.getAuthTag(), data]);
+  return Buffer.concat([
+    Buffer.from([FORMAT_VERSION]),
+    salt,
+    iv,
+    cipher.getAuthTag(),
+    data,
+  ]);
 }
 
-function decrypt(buf: Buffer): string {
-  const salt = buf.subarray(0, 16);
-  const iv = buf.subarray(16, 28);
-  const tag = buf.subarray(28, 44);
-  const data = buf.subarray(44);
-  const decipher = createDecipheriv("aes-256-gcm", deriveKey(salt), iv);
+function decryptAt(buf: Buffer, offset: number, scryptN: number): string {
+  const salt = buf.subarray(offset, offset + 16);
+  const iv = buf.subarray(offset + 16, offset + 28);
+  const tag = buf.subarray(offset + 28, offset + 44);
+  const data = buf.subarray(offset + 44);
+  const decipher = createDecipheriv("aes-256-gcm", deriveKey(salt, scryptN), iv);
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
 }
 
+function decrypt(buf: Buffer): string {
+  // Current format: version byte + high-cost (v2) payload.
+  if (buf[0] === FORMAT_VERSION) {
+    try {
+      return decryptAt(buf, 1, SCRYPT_N_V2);
+    } catch {
+      // A legacy v1 salt could coincidentally start with the version byte —
+      // fall through and try the unversioned layout before giving up.
+    }
+  }
+  return decryptAt(buf, 0, SCRYPT_N_V1);
+}
+
 export function saveCredentials(creds: Credentials): void {
-  mkdirSync(configDir(), { recursive: true });
+  mkdirSync(configDir(), { recursive: true, mode: 0o700 });
   writeFileSync(credentialsPath(), encrypt(JSON.stringify(creds)), {
     mode: 0o600,
   });

@@ -1,3 +1,5 @@
+import { createCipheriv, randomBytes, scryptSync } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -55,5 +57,30 @@ describe("credentials store", () => {
     saveCredentials({ GEMINI_API_KEY: "abc" });
     clearCredentials();
     expect(loadStoredCredentials()).toEqual({});
+  });
+
+  it("writes a version byte for new stores", async () => {
+    process.env.MULTIMODAL_MCP_PASSPHRASE = "pw";
+    saveCredentials({ GEMINI_API_KEY: "x" });
+    const onDisk = await readFile(credentialsPath());
+    expect(onDisk[0]).toBe(2); // FORMAT_VERSION
+  });
+
+  it("still reads a legacy v1 store (no version byte, old scrypt cost)", () => {
+    process.env.MULTIMODAL_MCP_PASSPHRASE = "legacy-pass";
+    const salt = randomBytes(16);
+    const iv = randomBytes(12);
+    const key = scryptSync("legacy-pass", salt, 32); // default N=16384, no options
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    const data = Buffer.concat([
+      cipher.update(JSON.stringify({ GEMINI_API_KEY: "old-key" }), "utf8"),
+      cipher.final(),
+    ]);
+    // Legacy layout: salt|iv|tag|data with NO leading version byte.
+    writeFileSync(
+      credentialsPath(),
+      Buffer.concat([salt, iv, cipher.getAuthTag(), data]),
+    );
+    expect(loadStoredCredentials()).toEqual({ GEMINI_API_KEY: "old-key" });
   });
 });
