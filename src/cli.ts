@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline/promises";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { detectAudioMimeType } from "./lib/audio.js";
 import {
@@ -75,7 +76,7 @@ function emit(result: CliResult): void {
   console.log(textOf(result));
 }
 
-function asBackend(value: string | undefined): Backend | undefined {
+export function asBackend(value: string | undefined): Backend | undefined {
   if (value === undefined) return undefined;
   if (value === "gemini" || value === "vertex") return value;
   fail(`Invalid --backend: ${value}. Use "gemini" or "vertex".`);
@@ -185,7 +186,7 @@ function makePrompter(interactive: boolean, lines: string[]): Prompter {
 
 type Values = ReturnType<typeof parse>["values"];
 
-async function cmdModels(values: Values): Promise<void> {
+export async function cmdModels(values: Values): Promise<void> {
   const result = (await handleListModels({
     capability: values.capability as Capability | undefined,
     provider: values.provider as Provider | undefined,
@@ -269,7 +270,7 @@ async function cmdGenerate(prompt: string, values: Values): Promise<void> {
   console.log(textOf(result));
 }
 
-function fmtUsd(n: number): string {
+export function fmtUsd(n: number): string {
   if (n > 0 && n < 0.0001) return "<$0.0001";
   return n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`;
 }
@@ -302,7 +303,7 @@ function printGroup(
   }
 }
 
-async function cmdStats(values: Values): Promise<void> {
+export async function cmdStats(values: Values): Promise<void> {
   const summary = aggregate(
     await readUsage({ since: values.since, until: values.until }),
   );
@@ -405,4 +406,7 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err) => fail(err instanceof Error ? err.message : String(err)));
+// Only run when invoked directly (as the bin), not when imported by tests.
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((err) => fail(err instanceof Error ? err.message : String(err)));
+}

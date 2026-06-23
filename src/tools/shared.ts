@@ -36,6 +36,16 @@ export async function budgetGuard() {
   return null;
 }
 
+// Returns an error string if the model's provider isn't supported yet, else
+// undefined. Only the gemini provider is wired up so far.
+export function assertGeminiProvider(modelId: string): string | undefined {
+  const entry = findModel(modelId);
+  if (entry && entry.provider !== "gemini") {
+    return `Model ${modelId} uses provider "${entry.provider}", which is not supported yet (only gemini).`;
+  }
+  return undefined;
+}
+
 // Shared tool input for selecting the Google serving backend.
 export const backendInput = z
   .enum(["gemini", "vertex"])
@@ -114,12 +124,8 @@ export async function runMediaAnalysis(
         `No ${spec.mediaNoun}-capable model available in registry.`,
       );
     }
-    const entry = findModel(modelId);
-    if (entry && entry.provider !== "gemini") {
-      return errorResult(
-        `Model ${modelId} uses provider "${entry.provider}", which is not supported yet (only gemini).`,
-      );
-    }
+    const providerError = assertGeminiProvider(modelId);
+    if (providerError) return errorResult(providerError);
 
     const blocked = await budgetGuard();
     if (blocked) return blocked;
@@ -162,4 +168,78 @@ export async function runMediaAnalysis(
       `${spec.toolName} failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+export interface AnalyzeToolSpec {
+  toolName: string;
+  title: string;
+  mediaKey: string; // input arg name: "image" | "audio" | "video"
+  mediaNoun: string;
+  capability: Capability;
+  supportedHint: string;
+  mimeExample: string;
+  description: string;
+  pathDescribe: string;
+  promptDescribe: string;
+  defaultPrompt: string;
+  detectMime: (filePath: string) => string | null;
+  analyze: (opts: AnalyzeMediaOptions) => Promise<GenerateResult>;
+}
+
+// Builds the MCP tool config + handler for analyze_image/audio/video, which
+// differ only by media type. The three tool files are thin specs over this.
+export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
+  const config = {
+    title: spec.title,
+    description: spec.description,
+    inputSchema: {
+      [spec.mediaKey]: z.string().min(1).describe(spec.pathDescribe),
+      prompt: z.string().optional().describe(spec.promptDescribe),
+      model: z
+        .string()
+        .optional()
+        .describe(`Model id. Defaults to a cheap ${spec.mediaNoun}-capable model.`),
+      mime_type: z
+        .string()
+        .optional()
+        .describe(
+          `Override extension-based mime type detection (e.g. '${spec.mimeExample}').`,
+        ),
+      temperature: z.number().min(0).max(2).optional(),
+      max_output_tokens: z.number().int().positive().optional(),
+      backend: backendInput,
+    },
+    outputSchema: {
+      text: z.string(),
+      model: z.string(),
+      mime_type: z.string(),
+      file_path: z.string(),
+      usage: z
+        .object({
+          promptTokens: z.number().optional(),
+          completionTokens: z.number().optional(),
+        })
+        .optional(),
+    },
+    annotations: {
+      title: spec.title,
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  };
+
+  const handle = (args: MediaAnalysisArgs & Record<string, unknown>) =>
+    runMediaAnalysis(String(args[spec.mediaKey] ?? ""), args, {
+      toolName: spec.toolName,
+      mediaNoun: spec.mediaNoun,
+      capability: spec.capability,
+      supportedHint: spec.supportedHint,
+      detectMime: spec.detectMime,
+      analyze: spec.analyze,
+      defaultPrompt: spec.defaultPrompt,
+    });
+
+  return { config, handle };
 }

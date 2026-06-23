@@ -12,6 +12,7 @@ import {
   generateImage,
 } from "../providers/gemini.js";
 import {
+  assertGeminiProvider,
   backendInput,
   budgetGuard,
   errorResult,
@@ -122,11 +123,8 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       return errorResult("No image-generation model available in registry.");
     }
     const entry = findModel(modelId);
-    if (entry && entry.provider !== "gemini") {
-      return errorResult(
-        `Model ${modelId} uses provider "${entry.provider}", which is not supported yet (only gemini).`,
-      );
-    }
+    const providerError = assertGeminiProvider(modelId);
+    if (providerError) return errorResult(providerError);
     // Unknown ids have unverifiable cost — gate them like paid models so an
     // off-registry paid model can't run up spend without explicit confirmation.
     if ((!entry || entry.costTier === "paid") && args.confirm_paid !== true) {

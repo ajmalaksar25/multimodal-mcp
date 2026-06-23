@@ -1,12 +1,17 @@
 import { z } from "zod";
 import { logUsage } from "../lib/usage.js";
-import { defaultModelFor, estimateCost, findModel } from "../models/registry.js";
+import { defaultModelFor, estimateCost } from "../models/registry.js";
 import {
   type Backend,
   defaultBackend,
   generateText as providerGenerate,
 } from "../providers/gemini.js";
-import { backendInput, budgetGuard, errorResult } from "./shared.js";
+import {
+  assertGeminiProvider,
+  backendInput,
+  budgetGuard,
+  errorResult,
+} from "./shared.js";
 
 export const generateTextConfig = {
   title: "Generate Text",
@@ -57,12 +62,8 @@ export async function handleGenerateText(args: GenerateTextArgs) {
     if (!modelId) {
       return errorResult("No text-capable model available in registry.");
     }
-    const entry = findModel(modelId);
-    if (entry && entry.provider !== "gemini") {
-      return errorResult(
-        `Model ${modelId} uses provider "${entry.provider}", which is not supported yet (only gemini).`,
-      );
-    }
+    const providerError = assertGeminiProvider(modelId);
+    if (providerError) return errorResult(providerError);
     const blocked = await budgetGuard();
     if (blocked) return blocked;
 
