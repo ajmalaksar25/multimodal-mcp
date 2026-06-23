@@ -10,6 +10,7 @@ import {
   saveCredentials,
 } from "./lib/credentials.js";
 import { detectImageMimeType } from "./lib/image.js";
+import { aggregate, type GroupStat, readUsage } from "./lib/usage.js";
 import { detectVideoMimeType } from "./lib/video.js";
 import type { Capability, Provider } from "./models/registry.js";
 import type { Backend } from "./providers/gemini.js";
@@ -39,9 +40,12 @@ Commands:
   generate <prompt> [--out dir] [--model m] [--backend b] [--ref path]...
            [--aspect 16:9] [--size 2K] [--confirm-paid]
                                  Generate or edit an image (repeat --ref for image-to-image)
+  stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--json]
+                                 Show local usage: calls, tokens, and estimated cost
 
 Backends: gemini (default; GEMINI_API_KEY) or vertex (GCP_PROJECT_ID + ADC).
 Set MULTIMODAL_GOOGLE_BACKEND to change the default for every command.
+Usage is logged locally to ~/.multimodal-mcp/usage.jsonl (set MULTIMODAL_MCP_NO_USAGE_LOG=1 to disable).
 `;
 
 interface CliResult {
@@ -256,6 +260,65 @@ async function cmdGenerate(prompt: string, values: Values): Promise<void> {
   console.log(textOf(result));
 }
 
+function fmtUsd(n: number): string {
+  if (n > 0 && n < 0.0001) return "<$0.0001";
+  return n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`;
+}
+
+function fmtInt(n: number): string {
+  return n.toLocaleString("en-US");
+}
+
+function printGroup(
+  title: string,
+  group: Record<string, GroupStat>,
+  withDetail: boolean,
+): void {
+  const rows = Object.entries(group).sort((a, b) => b[1].calls - a[1].calls);
+  if (rows.length === 0) return;
+  const keyW = Math.max(...rows.map(([k]) => k.length));
+  console.log(`\n${title}`);
+  for (const [key, g] of rows) {
+    if (!withDetail) {
+      console.log(`  ${key.padEnd(keyW)}  ${String(g.calls).padStart(4)} calls`);
+      continue;
+    }
+    const tokens = g.promptTokens + g.completionTokens;
+    console.log(
+      `  ${key.padEnd(keyW)}  ${String(g.calls).padStart(4)} calls  ${fmtInt(tokens).padStart(10)} tok  ${fmtUsd(g.costUsd)}`,
+    );
+  }
+}
+
+async function cmdStats(values: Values): Promise<void> {
+  const summary = aggregate(
+    await readUsage({ since: values.since, until: values.until }),
+  );
+  if (values.json) {
+    console.log(JSON.stringify(summary, null, 2));
+    return;
+  }
+  if (summary.totalCalls === 0) {
+    console.log("No usage logged yet.");
+    return;
+  }
+  const range =
+    summary.since && summary.until
+      ? `  ${summary.since.slice(0, 10)} → ${summary.until.slice(0, 10)}`
+      : "";
+  const tokens = summary.totalPromptTokens + summary.totalCompletionTokens;
+  console.log(`Usage${range}`);
+  console.log(
+    `${fmtInt(summary.totalCalls)} calls · ${fmtInt(tokens)} tokens · ~${fmtUsd(summary.totalCostUsd)} est. (paid-tier rates)`,
+  );
+  if (summary.callsWithoutCost > 0) {
+    console.log(`(${summary.callsWithoutCost} call(s) have no price data)`);
+  }
+  printGroup("By model", summary.byModel, true);
+  printGroup("By tool", summary.byTool, false);
+  printGroup("By backend", summary.byBackend, false);
+}
+
 function parse() {
   return parseArgs({
     allowPositionals: true,
@@ -271,6 +334,8 @@ function parse() {
       capability: { type: "string" },
       provider: { type: "string" },
       "include-paid": { type: "boolean" },
+      since: { type: "string" },
+      until: { type: "string" },
       json: { type: "boolean" },
       help: { type: "boolean" },
     },
@@ -309,6 +374,9 @@ async function main(): Promise<void> {
       break;
     case "generate":
       await cmdGenerate(rest.join(" ") || (values.prompt ?? ""), values);
+      break;
+    case "stats":
+      await cmdStats(values);
       break;
     default:
       fail(`Unknown command: ${cmd}\n\n${HELP}`);

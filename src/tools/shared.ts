@@ -3,11 +3,18 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import { detectImageMimeType } from "../lib/image.js";
-import { type Capability, defaultModelFor, findModel } from "../models/registry.js";
-import type {
-  AnalyzeMediaOptions,
-  Backend,
-  GenerateResult,
+import { logUsage } from "../lib/usage.js";
+import {
+  type Capability,
+  defaultModelFor,
+  estimateCost,
+  findModel,
+} from "../models/registry.js";
+import {
+  type AnalyzeMediaOptions,
+  type Backend,
+  defaultBackend,
+  type GenerateResult,
 } from "../providers/gemini.js";
 
 export function errorResult(message: string) {
@@ -110,6 +117,19 @@ export async function runMediaAnalysis(
       temperature: args.temperature,
       maxOutputTokens: args.max_output_tokens,
       backend: args.backend,
+    });
+
+    await logUsage({
+      ts: new Date().toISOString(),
+      tool: spec.toolName,
+      model: result.model,
+      backend: args.backend ?? defaultBackend(),
+      promptTokens: result.usage?.promptTokens,
+      completionTokens: result.usage?.completionTokens,
+      costUsd: estimateCost(result.model, {
+        promptTokens: result.usage?.promptTokens,
+        completionTokens: result.usage?.completionTokens,
+      }),
     });
 
     return {

@@ -1,7 +1,9 @@
 import { z } from "zod";
-import { defaultModelFor, findModel } from "../models/registry.js";
+import { logUsage } from "../lib/usage.js";
+import { defaultModelFor, estimateCost, findModel } from "../models/registry.js";
 import {
   type Backend,
+  defaultBackend,
   generateText as providerGenerate,
 } from "../providers/gemini.js";
 import { backendInput, errorResult } from "./shared.js";
@@ -69,6 +71,19 @@ export async function handleGenerateText(args: GenerateTextArgs) {
       maxOutputTokens: args.max_output_tokens,
       backend: args.backend,
     });
+    await logUsage({
+      ts: new Date().toISOString(),
+      tool: "generate_text",
+      model: result.model,
+      backend: args.backend ?? defaultBackend(),
+      promptTokens: result.usage?.promptTokens,
+      completionTokens: result.usage?.completionTokens,
+      costUsd: estimateCost(result.model, {
+        promptTokens: result.usage?.promptTokens,
+        completionTokens: result.usage?.completionTokens,
+      }),
+    });
+
     const output = {
       text: result.text,
       model: result.model,

@@ -4,8 +4,13 @@ import {
   resolveOutputDir,
   timestampedFilename,
 } from "../lib/output.js";
-import { defaultModelFor, findModel } from "../models/registry.js";
-import { type Backend, generateImage } from "../providers/gemini.js";
+import { logUsage } from "../lib/usage.js";
+import { defaultModelFor, estimateCost, findModel } from "../models/registry.js";
+import {
+  type Backend,
+  defaultBackend,
+  generateImage,
+} from "../providers/gemini.js";
 import { backendInput, errorResult, loadInlineImages } from "./shared.js";
 
 export const generateImageConfig = {
@@ -150,6 +155,20 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
         `Model ${modelId} returned no image data. Response text: ${result.text ?? "(none)"}`,
       );
     }
+
+    await logUsage({
+      ts: new Date().toISOString(),
+      tool: "generate_image",
+      model: result.model,
+      backend: args.backend ?? defaultBackend(),
+      promptTokens: result.usage?.promptTokens,
+      completionTokens: result.usage?.completionTokens,
+      imageCount: result.files.length,
+      costUsd: estimateCost(result.model, {
+        promptTokens: result.usage?.promptTokens,
+        imageCount: result.files.length,
+      }),
+    });
 
     const summary =
       result.files.length === 1

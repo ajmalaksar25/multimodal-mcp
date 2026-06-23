@@ -13,7 +13,7 @@ import {
 // differs (AI Studio uses an API key, Vertex uses project/location + ADC).
 export type Backend = "gemini" | "vertex";
 
-function defaultBackend(): Backend {
+export function defaultBackend(): Backend {
   return env.MULTIMODAL_GOOGLE_BACKEND === "vertex" ? "vertex" : "gemini";
 }
 

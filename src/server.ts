@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -24,14 +25,24 @@ import {
   handleGenerateText,
 } from "./tools/generateText.js";
 import {
+  getUsageStatsConfig,
+  handleGetUsageStats,
+} from "./tools/getUsageStats.js";
+import {
   handleListModels,
   listModelsConfig,
 } from "./tools/listModels.js";
 
+// Single source of truth for the version: read package.json at runtime so the
+// reported MCP server version can never drift from the published package.
+const { version } = createRequire(import.meta.url)("../package.json") as {
+  version: string;
+};
+
 export function createServer(): McpServer {
   const server = new McpServer({
     name: "multimodal-mcp",
-    version: "0.1.0",
+    version,
   });
 
   server.registerTool("list_models", listModelsConfig, async (args) =>
@@ -56,6 +67,10 @@ export function createServer(): McpServer {
 
   server.registerTool("generate_image", generateImageConfig, async (args) =>
     handleGenerateImage(args),
+  );
+
+  server.registerTool("get_usage_stats", getUsageStatsConfig, async (args) =>
+    handleGetUsageStats(args),
   );
 
   return server;

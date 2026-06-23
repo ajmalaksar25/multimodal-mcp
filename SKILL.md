@@ -40,6 +40,7 @@ that you can't do directly.
 | `analyze_audio` | `audio` (abs path), `prompt?`, `backend?` | transcript text |
 | `analyze_video` | `video` (abs path), `prompt?`, `backend?` | description text |
 | `generate_image` | `prompt`, `input_images?` (paths), `aspect_ratio?`, `image_size?`, `model?`, `output_dir?`, `confirm_paid?`, `backend?` | saved file paths |
+| `get_usage_stats` | `since?`, `until?` (ISO dates) | usage summary (calls, tokens, est. cost by model/tool/backend) |
 
 ## Conventions & gotchas
 
@@ -78,4 +79,6 @@ generate_image { "prompt": "app icon, rounded, gradient", "model": "nano-banana-
 
 The same capabilities are available in the terminal: `multimodal-mcp analyze <file>`,
 `multimodal-mcp generate "<prompt>" --ref <path> --aspect 16:9`,
-`multimodal-mcp models`. Run `multimodal-mcp login` once to store credentials.
+`multimodal-mcp models`, `multimodal-mcp stats`. Run `multimodal-mcp login` once to
+store credentials. Each call logs a usage record to `~/.multimodal-mcp/usage.jsonl`
+(set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to disable); `stats` / `get_usage_stats` summarize it.

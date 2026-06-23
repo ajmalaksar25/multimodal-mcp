@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   defaultModelFor,
+  estimateCost,
   findModel,
   listModels,
   MODELS,
@@ -39,5 +40,43 @@ describe("model registry", () => {
     expect(def).toBeDefined();
     expect(def?.capabilities).toContain("text");
     expect(def?.costTier).not.toBe("paid");
+  });
+});
+
+describe("estimateCost", () => {
+  it("prices text/analysis by input + output tokens", () => {
+    // gemini-2.5-flash: $0.30/1M in, $2.50/1M out
+    const cost = estimateCost("gemini-2.5-flash", {
+      promptTokens: 1_000_000,
+      completionTokens: 1_000_000,
+    });
+    expect(cost).toBeCloseTo(0.3 + 2.5, 6);
+  });
+
+  it("prices image generation per image (plus input tokens)", () => {
+    // gemini-2.5-flash-image: $0.30/1M in, $0.039/image
+    const cost = estimateCost("gemini-2.5-flash-image", {
+      promptTokens: 1_000_000,
+      imageCount: 2,
+    });
+    expect(cost).toBeCloseTo(0.3 + 2 * 0.039, 6);
+  });
+
+  it("ignores output tokens when per-image pricing applies", () => {
+    const withTokens = estimateCost("gemini-2.5-flash-image", {
+      imageCount: 1,
+      completionTokens: 1290,
+    });
+    expect(withTokens).toBeCloseTo(0.039, 6);
+  });
+
+  it("returns undefined for unknown models", () => {
+    expect(estimateCost("not-a-model", { promptTokens: 100 })).toBeUndefined();
+  });
+
+  it("returns undefined for a registered but unpriced model", () => {
+    expect(
+      estimateCost("nano-banana-pro-preview", { imageCount: 1 }),
+    ).toBeUndefined();
   });
 });
