@@ -74,19 +74,55 @@ export interface GenerateResult {
   };
 }
 
+const RETRYABLE_CODES = new Set([429, 500, 503]);
+
+// Only transient server errors are retryable; 400/401/403/404 throw immediately.
+function isRetryable(err: unknown): boolean {
+  const e = err as { status?: unknown; code?: unknown; message?: string };
+  const code =
+    typeof e?.status === "number"
+      ? e.status
+      : typeof e?.code === "number"
+        ? e.code
+        : undefined;
+  if (code !== undefined) return RETRYABLE_CODES.has(code);
+  const msg = e?.message ?? String(err);
+  return (
+    /"code"\s*:\s*(429|500|503)\b/.test(msg) ||
+    /\b(UNAVAILABLE|RESOURCE_EXHAUSTED|INTERNAL)\b/.test(msg) ||
+    /overloaded/i.test(msg)
+  );
+}
+
+// Retry transient overloads (503 UNAVAILABLE / 429 / 500) with exponential
+// backoff + jitter — Gemini's serving capacity 503s are usually momentary.
+async function withRetry<T>(fn: () => Promise<T>, retries = 3): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= retries || !isRetryable(err)) throw err;
+      const delayMs = 400 * 2 ** attempt + Math.floor(Math.random() * 250);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 export async function generateText(
   opts: GenerateTextOptions,
 ): Promise<GenerateResult> {
   const client = getClient(opts.backend);
-  const response = await client.models.generateContent({
-    model: opts.model,
-    contents: opts.prompt,
-    config: {
-      systemInstruction: opts.system,
-      temperature: opts.temperature,
-      maxOutputTokens: opts.maxOutputTokens,
-    },
-  });
+  const response = await withRetry(() =>
+    client.models.generateContent({
+      model: opts.model,
+      contents: opts.prompt,
+      config: {
+        systemInstruction: opts.system,
+        temperature: opts.temperature,
+        maxOutputTokens: opts.maxOutputTokens,
+      },
+    }),
+  );
   return shapeResult(response, opts.model);
 }
 
@@ -155,19 +191,21 @@ async function generateContentWithMedia(
 ): Promise<GenerateResult> {
   const client = getClient(opts.backend);
   const mediaPart = await buildMediaPart(opts);
-  const response = await client.models.generateContent({
-    model: opts.model,
-    contents: [
-      {
-        role: "user",
-        parts: [mediaPart, { text: opts.prompt }],
+  const response = await withRetry(() =>
+    client.models.generateContent({
+      model: opts.model,
+      contents: [
+        {
+          role: "user",
+          parts: [mediaPart, { text: opts.prompt }],
+        },
+      ],
+      config: {
+        temperature: opts.temperature,
+        maxOutputTokens: opts.maxOutputTokens,
       },
-    ],
-    config: {
-      temperature: opts.temperature,
-      maxOutputTokens: opts.maxOutputTokens,
-    },
-  });
+    }),
+  );
   return shapeResult(response, opts.model);
 }
 
@@ -252,15 +290,17 @@ export async function generateImage(
       ? { aspectRatio: opts.aspectRatio, imageSize: opts.imageSize }
       : undefined;
 
-  const response = await client.models.generateContent({
-    model: opts.model,
-    contents,
-    config: {
-      temperature: opts.temperature,
-      responseModalities: ["IMAGE", "TEXT"],
-      imageConfig,
-    },
-  });
+  const response = await withRetry(() =>
+    client.models.generateContent({
+      model: opts.model,
+      contents,
+      config: {
+        temperature: opts.temperature,
+        responseModalities: ["IMAGE", "TEXT"],
+        imageConfig,
+      },
+    }),
+  );
 
   const parts = response.candidates?.[0]?.content?.parts ?? [];
   const files: GenerateImageResult["files"] = [];

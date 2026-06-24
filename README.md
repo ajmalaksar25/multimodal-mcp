@@ -111,7 +111,7 @@ multimodal-mcp login | logout   # manage stored credentials
 | `generate_image` | Generate or edit images (Nano Banana family). Text-to-image by default; pass `input_images` for image-to-image editing/composition, plus optional `aspect_ratio` / `image_size` (best on the Pro models). Cheap default `gemini-2.5-flash-image`; paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
 | `get_usage_stats` | Summarize locally-logged usage — call counts, token totals, and estimated cost (paid-tier rates) grouped by model, tool, and backend. Optional `since` / `until` ISO date filters. Reads `~/.multimodal-mcp/usage.jsonl`. |
 
-Every model-invoking tool also accepts a `backend` arg (`gemini` or `vertex`), and logs one usage record per call (see [Usage analytics](#usage-analytics)).
+Every model-invoking tool also accepts a `backend` arg (`gemini` or `vertex`), and logs one usage record per call (see [Usage analytics](#usage-analytics)). Transient Gemini overloads (`503 UNAVAILABLE` / `429`) are retried automatically with exponential backoff.
 
 ## Backends
 

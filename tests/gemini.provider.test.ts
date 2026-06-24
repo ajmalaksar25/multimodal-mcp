@@ -227,4 +227,39 @@ describe("gemini provider", () => {
     gemini.setClient("gemini", fakeClient({ models: { list } }));
     await expect(gemini.validateBackend("gemini")).rejects.toThrow(/401/);
   });
+
+  it("retries a transient 503 then succeeds", async () => {
+    const err = new Error('{"error":{"code":503,"status":"UNAVAILABLE"}}');
+    const gen = vi
+      .fn()
+      .mockRejectedValueOnce(err)
+      .mockRejectedValueOnce(err)
+      .mockResolvedValueOnce({
+        text: "ok after retry",
+        usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 },
+      });
+    gemini.setClient(
+      "gemini",
+      fakeClient({ models: { generateContent: gen } }),
+    );
+    const r = await gemini.generateText({
+      model: "gemini-2.5-flash",
+      prompt: "hi",
+    });
+    expect(r.text).toBe("ok after retry");
+    expect(gen).toHaveBeenCalledTimes(3);
+  }, 10000);
+
+  it("does not retry a non-retryable 400", async () => {
+    const err = new Error('{"error":{"code":400,"status":"INVALID_ARGUMENT"}}');
+    const gen = vi.fn().mockRejectedValue(err);
+    gemini.setClient(
+      "gemini",
+      fakeClient({ models: { generateContent: gen } }),
+    );
+    await expect(
+      gemini.generateText({ model: "gemini-2.5-flash", prompt: "hi" }),
+    ).rejects.toThrow(/400/);
+    expect(gen).toHaveBeenCalledTimes(1);
+  });
 });
