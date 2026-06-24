@@ -39,6 +39,14 @@ export function getClient(backend: Backend = defaultBackend()): GoogleGenAI {
   return client;
 }
 
+// Lightweight auth/connectivity check: lists one model. Throws if credentials
+// are missing or rejected — used by `setup`/`login`/`doctor` to verify access
+// without spending tokens.
+export async function validateBackend(backend?: Backend): Promise<void> {
+  const client = getClient(backend);
+  await client.models.list({ config: { pageSize: 1 } });
+}
+
 // Test seam: inject a fake client for a backend (or reset with null).
 export function setClient(backend: Backend, client: GoogleGenAI | null): void {
   if (client) {

@@ -79,6 +79,7 @@ generate_image { "prompt": "app icon, rounded, gradient", "model": "nano-banana-
 
 The same capabilities are available in the terminal: `multimodal-mcp analyze <file>`,
 `multimodal-mcp generate "<prompt>" --ref <path> --aspect 16:9`,
-`multimodal-mcp models`, `multimodal-mcp stats`. Run `multimodal-mcp login` once to
-store credentials. Each call logs a usage record to `~/.multimodal-mcp/usage.jsonl`
+`multimodal-mcp models`, `multimodal-mcp stats`. Run `multimodal-mcp setup` once (guided:
+open key page, paste, verify, store) — or `login` — and `doctor` to check setup. Each call
+logs a usage record to `~/.multimodal-mcp/usage.jsonl`
 (set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to disable); `stats` / `get_usage_stats` summarize it.

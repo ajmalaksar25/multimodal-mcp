@@ -29,7 +29,15 @@ node dist/cli.js --help
 
 ## Credentials
 
-Pick whichever fits — environment variables always win over the stored file.
+**Easiest — guided `setup`:**
+
+```bash
+npx -y @ajmalaksar/multimodal-mcp setup
+```
+
+Opens the AI Studio key page in your browser, takes your pasted key, **verifies it works**, stores it encrypted, and prints the line to register the MCP with Claude Code. Run `multimodal-mcp doctor` anytime to see what's configured and re-test connectivity. (Getting a free Gemini key from Google is the one manual step — there's no way to skip it; the Vertex backend avoids the key entirely via `gcloud auth application-default login`.)
+
+Or pick a method manually — environment variables always win over the stored file:
 
 **Option A — `login` (encrypted at rest):**
 
@@ -75,6 +83,8 @@ From a source checkout, use `"command": "node"`, `"args": ["/path/to/multimodal-
 ## CLI
 
 ```bash
+multimodal-mcp setup            # guided first-run (open key page, paste, verify, store)
+multimodal-mcp doctor           # show configured creds + test connectivity
 multimodal-mcp models [--capability c] [--provider p] [--include-paid] [--json]
 multimodal-mcp text "explain this error" [--model m] [--backend gemini|vertex]
 multimodal-mcp analyze ./screenshot.png [--prompt "what's broken?"] [--backend …]

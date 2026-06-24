@@ -1,6 +1,6 @@
-import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import { dailyBudgetUsd } from "./env.js";
+import { openBrowser } from "./open.js";
 import { aggregate, readUsage } from "./usage.js";
 
 // A single self-contained page — no framework, no build step, no CDN. Bars are
@@ -65,21 +65,6 @@ async function load(){
 }
 load();setInterval(load,5000);$('auto').textContent='· auto-refreshes every 5s';
 </script></body></html>`;
-
-function openBrowser(url: string): void {
-  const isWin = process.platform === "win32";
-  const cmd = isWin
-    ? "cmd"
-    : process.platform === "darwin"
-      ? "open"
-      : "xdg-open";
-  const args = isWin ? ["/c", "start", "", url] : [url];
-  try {
-    spawn(cmd, args, { stdio: "ignore", detached: true }).unref();
-  } catch {
-    // opening a browser is best-effort; the URL is printed regardless
-  }
-}
 
 export interface DashboardOptions {
   port?: number;

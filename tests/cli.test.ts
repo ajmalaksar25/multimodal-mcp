@@ -24,13 +24,12 @@ describe("asBackend", () => {
     expect(asBackend(undefined)).toBeUndefined();
   });
 
-  it("exits on an invalid backend", () => {
-    const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
-      throw new Error(`exit ${code}`);
-    });
+  it("throws and sets exit code on an invalid backend", () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(() => asBackend("nope")).toThrow("exit 1");
-    exit.mockRestore();
+    const prev = process.exitCode;
+    expect(() => asBackend("nope")).toThrow();
+    expect(process.exitCode).toBe(1);
+    process.exitCode = prev; // don't leave the runner in a failing state
     err.mockRestore();
   });
 });

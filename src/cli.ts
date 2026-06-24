@@ -6,6 +6,7 @@ import { detectAudioMimeType } from "./lib/audio.js";
 import {
   type Credentials,
   clearCredentials,
+  configDir,
   credentialsPath,
   loadStoredCredentials,
   saveCredentials,
@@ -13,6 +14,7 @@ import {
 import { startDashboard } from "./lib/dashboard.js";
 import { dailyBudgetUsd } from "./lib/env.js";
 import { detectImageMimeType } from "./lib/image.js";
+import { openBrowser } from "./lib/open.js";
 import { aggregate, type GroupStat, readUsage } from "./lib/usage.js";
 import { detectVideoMimeType } from "./lib/video.js";
 import {
@@ -21,7 +23,11 @@ import {
   type Provider,
   priceLabel,
 } from "./models/registry.js";
-import type { Backend } from "./providers/gemini.js";
+import {
+  type Backend,
+  defaultBackend,
+  validateBackend,
+} from "./providers/gemini.js";
 import { runStdioServer } from "./server.js";
 import { handleAnalyzeAudio } from "./tools/analyzeAudio.js";
 import { handleAnalyzeImage } from "./tools/analyzeImage.js";
@@ -36,6 +42,8 @@ Usage:
   multimodal-mcp <command> [options]
 
 Commands:
+  setup                          Guided first-run: open the key page, paste, verify, store
+  doctor [--backend b]           Report configured credentials + test connectivity
   serve                          Run the MCP server over stdio (for Claude Code, etc.)
   login                          Store credentials, encrypted, under ~/.multimodal-mcp
   logout                         Delete the stored credentials
@@ -65,9 +73,15 @@ interface CliResult {
   isError?: boolean;
 }
 
+// Thrown to abort a command. We set exitCode and unwind to main()'s catch
+// rather than process.exit() so in-flight sockets close cleanly — a hard
+// process.exit() mid-request trips a libuv assertion on Windows.
+class CliExit extends Error {}
+
 function fail(message: string): never {
   console.error(message);
-  process.exit(1);
+  process.exitCode = 1;
+  throw new CliExit(message);
 }
 
 function textOf(result: CliResult): string {
@@ -93,6 +107,19 @@ function safeLoad(): Credentials {
   }
 }
 
+// Live auth/connectivity check with a friendly ✓/✗ line (never throws).
+async function verifyBackend(backend: Backend): Promise<boolean> {
+  process.stdout.write(`Verifying ${backend} access… `);
+  try {
+    await validateBackend(backend);
+    console.log("✓ ok");
+    return true;
+  } catch (error) {
+    console.log(`✗ ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
+}
+
 async function readAllStdinLines(): Promise<string[]> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
@@ -110,10 +137,12 @@ async function cmdLogin(): Promise<void> {
     interactive ? [] : await readAllStdinLines(),
   );
 
+  let chosenBackend: Backend = "gemini";
   try {
     const creds: Credentials = { ...safeLoad() };
     const backend =
       (await prompts.ask("Backend [gemini/vertex] (gemini): ")) || "gemini";
+    chosenBackend = backend === "vertex" ? "vertex" : "gemini";
     if (backend === "vertex") {
       creds.GCP_PROJECT_ID =
         (await prompts.ask("GCP project id: ")) || creds.GCP_PROJECT_ID;
@@ -139,6 +168,7 @@ async function cmdLogin(): Promise<void> {
       "Sealed with a local key file (~/.multimodal-mcp/key) — this prevents accidental leaks (commits, syncs, plaintext config), but the key sits beside the data. For genuine at-rest protection and portability across machines, set MULTIMODAL_MCP_PASSPHRASE before login.",
     );
   }
+  await verifyBackend(chosenBackend);
 }
 
 interface Prompter {
@@ -374,6 +404,80 @@ async function cmdDashboard(values: Values): Promise<void> {
   // The HTTP server keeps the process alive until Ctrl+C.
 }
 
+const AISTUDIO_KEY_URL = "https://aistudio.google.com/app/apikey";
+const MCP_ADD_HINT =
+  "claude mcp add --scope user multimodal -- npx -y @ajmalaksar/multimodal-mcp serve";
+
+// Guided first-run: pick a backend, (for gemini) open the key page + paste,
+// store encrypted, verify access, and print the MCP-registration line.
+async function cmdSetup(): Promise<void> {
+  const interactive = process.stdin.isTTY === true;
+  const prompts = makePrompter(
+    interactive,
+    interactive ? [] : await readAllStdinLines(),
+  );
+  let chosenBackend: Backend = "gemini";
+  try {
+    const creds: Credentials = { ...safeLoad() };
+    const backend =
+      (await prompts.ask("Backend [gemini/vertex] (gemini): ")) || "gemini";
+    chosenBackend = backend === "vertex" ? "vertex" : "gemini";
+    if (backend === "vertex") {
+      creds.GCP_PROJECT_ID =
+        (await prompts.ask("GCP project id: ")) || creds.GCP_PROJECT_ID;
+      creds.GCP_LOCATION =
+        (await prompts.ask("GCP location (global): ")) ||
+        creds.GCP_LOCATION ||
+        "global";
+      console.log(
+        "Vertex uses Application Default Credentials (no API key). Run `gcloud auth application-default login` if you haven't.",
+      );
+    } else {
+      const open = (
+        await prompts.ask(`Open ${AISTUDIO_KEY_URL} to create a key? [Y/n]: `)
+      ).toLowerCase();
+      if (open !== "n") openBrowser(AISTUDIO_KEY_URL);
+      const key = await prompts.askSecret("Paste your Gemini API key: ");
+      if (key) creds.GEMINI_API_KEY = key;
+    }
+    saveCredentials(creds);
+  } finally {
+    prompts.close();
+  }
+  console.log(`Saved encrypted credentials to ${credentialsPath()}.`);
+  const ok = await verifyBackend(chosenBackend);
+  console.log(
+    `\nRegister the MCP server with your agent (e.g. Claude Code):\n  ${MCP_ADD_HINT}`,
+  );
+  if (!ok) {
+    console.log(
+      "\nAccess check failed — re-run `multimodal-mcp setup`, or `multimodal-mcp doctor` to diagnose.",
+    );
+  }
+}
+
+async function cmdDoctor(values: Values): Promise<void> {
+  const backend = asBackend(values.backend) ?? defaultBackend();
+  const stored = safeLoad();
+  const geminiSrc = process.env.GEMINI_API_KEY
+    ? "env"
+    : stored.GEMINI_API_KEY
+      ? "stored"
+      : "none";
+  const project = process.env.GCP_PROJECT_ID ?? stored.GCP_PROJECT_ID;
+  const budget = dailyBudgetUsd();
+  console.log("multimodal-mcp doctor");
+  console.log(`  config dir:      ${configDir()}`);
+  console.log(`  default backend: ${defaultBackend()}`);
+  console.log(`  gemini key:      ${geminiSrc}`);
+  console.log(`  vertex project:  ${project ?? "none"}`);
+  console.log(
+    `  usage logging:   ${process.env.MULTIMODAL_MCP_NO_USAGE_LOG ? "off" : "on"}`,
+  );
+  console.log(`  daily budget:    ${budget != null ? `$${budget}` : "none"}`);
+  await verifyBackend(backend);
+}
+
 function parse() {
   return parseArgs({
     allowPositionals: true,
@@ -414,6 +518,12 @@ async function main(): Promise<void> {
     case "serve":
       await runStdioServer();
       break;
+    case "setup":
+      await cmdSetup();
+      break;
+    case "doctor":
+      await cmdDoctor(values);
+      break;
     case "login":
       await cmdLogin();
       break;
@@ -446,5 +556,9 @@ async function main(): Promise<void> {
 
 // Only run when invoked directly (as the bin), not when imported by tests.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  main().catch((err) => fail(err instanceof Error ? err.message : String(err)));
+  main().catch((err) => {
+    if (err instanceof CliExit) return; // message already printed, exitCode set
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  });
 }

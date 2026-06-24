@@ -214,4 +214,17 @@ describe("gemini provider", () => {
     expect(arg.contents[0].parts[1].text).toBe("make it blue");
     expect(arg.config.imageConfig.aspectRatio).toBe("16:9");
   });
+
+  it("validateBackend resolves when models.list succeeds", async () => {
+    const list = vi.fn().mockResolvedValue({});
+    gemini.setClient("gemini", fakeClient({ models: { list } }));
+    await expect(gemini.validateBackend("gemini")).resolves.toBeUndefined();
+    expect(list).toHaveBeenCalled();
+  });
+
+  it("validateBackend rejects when the API rejects (bad/no credentials)", async () => {
+    const list = vi.fn().mockRejectedValue(new Error("401 Unauthorized"));
+    gemini.setClient("gemini", fakeClient({ models: { list } }));
+    await expect(gemini.validateBackend("gemini")).rejects.toThrow(/401/);
+  });
 });
