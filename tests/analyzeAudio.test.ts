@@ -11,7 +11,7 @@ describe("analyze_audio tool", () => {
   const cleanup: string[] = [];
 
   beforeEach(() => {
-    spy = vi.spyOn(gemini, "analyzeAudio").mockResolvedValue({
+    spy = vi.spyOn(gemini, "analyzeMedia").mockResolvedValue({
       text: "transcribed: hello world",
       model: "gemini-2.5-flash",
       usage: { promptTokens: 100, completionTokens: 5 },

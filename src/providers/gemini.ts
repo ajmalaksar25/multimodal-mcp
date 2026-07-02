@@ -3,18 +3,22 @@ import { join } from "node:path";
 import {
   type GenerateContentResponse,
   GoogleGenAI,
+  type Model,
   type Part,
 } from "@google/genai";
 import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
 import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
-import { INLINE_IMAGE_THRESHOLD_BYTES } from "../lib/image.js";
-import {
-  INLINE_VIDEO_THRESHOLD_BYTES,
-  VIDEO_PROCESSING_TIMEOUT_MS,
-} from "../lib/video.js";
+import type {
+  AnalyzeMediaOptions,
+  GenerateImageOptions,
+  GenerateImageResult,
+  GenerateResult,
+  GenerateTextOptions,
+} from "./types.js";
 
-// Both backends use the same @google/genai SDK; only client construction
-// differs (AI Studio uses an API key, Vertex uses project/location + ADC).
+// Both Google providers use the same @google/genai SDK; only client
+// construction differs (AI Studio uses an API key, Vertex uses project/location
+// + ADC). `Backend` is the internal selector that picks which client to build.
 export type Backend = "gemini" | "vertex";
 
 export function defaultBackend(): Backend {
@@ -47,6 +51,17 @@ export async function validateBackend(backend?: Backend): Promise<void> {
   await client.models.list({ config: { pageSize: 1 } });
 }
 
+// Live model discovery for a backend. Iterates the SDK pager across pages.
+export async function listRawModels(backend?: Backend): Promise<Model[]> {
+  const client = getClient(backend);
+  const pager = await withRetry(() =>
+    client.models.list({ config: { pageSize: 100 } }),
+  );
+  const models: Model[] = [];
+  for await (const m of pager) models.push(m);
+  return models;
+}
+
 // Test seam: inject a fake client for a backend (or reset with null).
 export function setClient(backend: Backend, client: GoogleGenAI | null): void {
   if (client) {
@@ -54,24 +69,6 @@ export function setClient(backend: Backend, client: GoogleGenAI | null): void {
   } else {
     delete _clients[backend];
   }
-}
-
-export interface GenerateTextOptions {
-  model: string;
-  prompt: string;
-  system?: string;
-  temperature?: number;
-  maxOutputTokens?: number;
-  backend?: Backend;
-}
-
-export interface GenerateResult {
-  text: string;
-  model: string;
-  usage?: {
-    promptTokens?: number;
-    completionTokens?: number;
-  };
 }
 
 const RETRYABLE_CODES = new Set([429, 500, 503]);
@@ -108,8 +105,10 @@ async function withRetry<T>(fn: () => Promise<T>, retries = 3): Promise<T> {
   }
 }
 
+type Backended<T> = T & { backend?: Backend };
+
 export async function generateText(
-  opts: GenerateTextOptions,
+  opts: Backended<GenerateTextOptions>,
 ): Promise<GenerateResult> {
   const client = getClient(opts.backend);
   const response = await withRetry(() =>
@@ -126,21 +125,11 @@ export async function generateText(
   return shapeResult(response, opts.model);
 }
 
-export interface AnalyzeMediaOptions {
-  model: string;
-  filePath: string;
-  mimeType: string;
-  prompt: string;
-  inlineThresholdBytes?: number;
-  processingTimeoutMs?: number;
-  temperature?: number;
-  maxOutputTokens?: number;
-  backend?: Backend;
-}
-
 const DEFAULT_PROCESSING_TIMEOUT_MS = 5 * 60_000;
 
-async function buildMediaPart(opts: AnalyzeMediaOptions): Promise<Part> {
+async function buildMediaPart(
+  opts: Backended<AnalyzeMediaOptions>,
+): Promise<Part> {
   const client = getClient(opts.backend);
   const stats = await stat(opts.filePath);
   const threshold = opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES;
@@ -186,8 +175,10 @@ async function buildMediaPart(opts: AnalyzeMediaOptions): Promise<Part> {
   };
 }
 
-async function generateContentWithMedia(
-  opts: AnalyzeMediaOptions,
+// One media-understanding entrypoint for image/audio/video; callers pass the
+// per-media inline threshold and processing timeout via opts.
+export async function analyzeMedia(
+  opts: Backended<AnalyzeMediaOptions>,
 ): Promise<GenerateResult> {
   const client = getClient(opts.backend);
   const mediaPart = await buildMediaPart(opts);
@@ -209,62 +200,8 @@ async function generateContentWithMedia(
   return shapeResult(response, opts.model);
 }
 
-export async function analyzeAudio(
-  opts: AnalyzeMediaOptions,
-): Promise<GenerateResult> {
-  return generateContentWithMedia({
-    ...opts,
-    inlineThresholdBytes:
-      opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES,
-  });
-}
-
-export async function analyzeImage(
-  opts: AnalyzeMediaOptions,
-): Promise<GenerateResult> {
-  return generateContentWithMedia({
-    ...opts,
-    inlineThresholdBytes:
-      opts.inlineThresholdBytes ?? INLINE_IMAGE_THRESHOLD_BYTES,
-  });
-}
-
-export async function analyzeVideo(
-  opts: AnalyzeMediaOptions,
-): Promise<GenerateResult> {
-  return generateContentWithMedia({
-    ...opts,
-    inlineThresholdBytes:
-      opts.inlineThresholdBytes ?? INLINE_VIDEO_THRESHOLD_BYTES,
-    processingTimeoutMs:
-      opts.processingTimeoutMs ?? VIDEO_PROCESSING_TIMEOUT_MS,
-  });
-}
-
-export interface GenerateImageOptions {
-  model: string;
-  prompt: string;
-  outputDir: string;
-  filenameFn: (mimeType: string, index: number) => string;
-  temperature?: number;
-  backend?: Backend;
-  inputImages?: Array<{ data: string; mimeType: string }>;
-  aspectRatio?: string;
-  imageSize?: string;
-}
-
-export interface GenerateImageResult {
-  model: string;
-  files: Array<{ path: string; mimeType: string; bytes: number }>;
-  text?: string;
-  usage?: {
-    promptTokens?: number;
-    completionTokens?: number;
-  };
-}
-
 export async function generateImage(
-  opts: GenerateImageOptions,
+  opts: Backended<GenerateImageOptions>,
 ): Promise<GenerateImageResult> {
   const client = getClient(opts.backend);
 

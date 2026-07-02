@@ -1,5 +1,8 @@
-import { detectVideoMimeType } from "../lib/video.js";
-import { analyzeVideo } from "../providers/gemini.js";
+import {
+  detectVideoMimeType,
+  INLINE_VIDEO_THRESHOLD_BYTES,
+  VIDEO_PROCESSING_TIMEOUT_MS,
+} from "../lib/video.js";
 import { makeAnalyzeTool } from "./shared.js";
 
 const { config, handle } = makeAnalyzeTool({
@@ -19,7 +22,8 @@ const { config, handle } = makeAnalyzeTool({
   defaultPrompt:
     "Describe this video. Cover: (1) the scenes in order with rough timestamps in [MM:SS] format at scene boundaries, (2) any visible text or on-screen graphics, (3) what is being said (transcribe key audio), (4) the main subject(s) and activity, (5) notable visual details or unusual elements. End with a one-paragraph summary.",
   detectMime: detectVideoMimeType,
-  analyze: (opts) => analyzeVideo(opts),
+  inlineThresholdBytes: INLINE_VIDEO_THRESHOLD_BYTES,
+  processingTimeoutMs: VIDEO_PROCESSING_TIMEOUT_MS,
 });
 
 export const analyzeVideoConfig = config;

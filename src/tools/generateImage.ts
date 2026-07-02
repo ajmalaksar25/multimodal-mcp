@@ -5,28 +5,21 @@ import {
   timestampedFilename,
 } from "../lib/output.js";
 import { logUsage } from "../lib/usage.js";
+import { effectiveCostTier, estimateCost } from "../models/registry.js";
 import {
-  defaultModelFor,
-  estimateCost,
-  findModel,
-} from "../models/registry.js";
-import {
-  type Backend,
-  defaultBackend,
-  generateImage,
-} from "../providers/gemini.js";
-import {
-  assertGeminiProvider,
+  assertCapability,
   backendInput,
   budgetGuard,
   errorResult,
   loadInlineImages,
+  providerInput,
+  resolveSelection,
 } from "./shared.js";
 
 export const generateImageConfig = {
   title: "Generate Image",
   description:
-    "Generate or edit images via Gemini multimodal output (Nano Banana family). Text-to-image by default; pass input_images for image-to-image editing, reference, or composition. Optionally set aspect_ratio and image_size (best on the Pro image models). Saves PNG/JPEG/WebP to disk and returns the paths. Default model is the cheap gemini-2.5-flash-image; paid models (nano-banana-pro-preview, gemini-3-pro-image-preview) require confirm_paid: true.",
+    "Generate or edit images via a provider's multimodal image model (e.g. Gemini's Nano Banana family). Text-to-image by default; pass input_images for image-to-image editing, reference, or composition. Optionally set aspect_ratio and image_size (best on the Pro image models). Saves PNG/JPEG/WebP to disk and returns the paths. Defaults to the cheap gemini-2.5-flash-image; paid or unverified-cost models require confirm_paid: true.",
   inputSchema: {
     prompt: z
       .string()
@@ -61,11 +54,43 @@ export const generateImageConfig = {
       .describe(
         "Output resolution. Supported on the Pro image models (e.g. gemini-3-pro-image-preview).",
       ),
+    size: z
+      .string()
+      .optional()
+      .describe(
+        "Pixel dimensions, e.g. '1024x1024', '1536x1024', or 'auto'. Provider-dependent (OpenAI gpt-image).",
+      ),
+    n: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        "Number of images to generate (provider-dependent, e.g. OpenAI).",
+      ),
+    quality: z
+      .string()
+      .optional()
+      .describe(
+        "Quality, e.g. 'low' | 'medium' | 'high' | 'auto' (OpenAI gpt-image).",
+      ),
+    background: z
+      .string()
+      .optional()
+      .describe(
+        "Background, e.g. 'transparent' | 'opaque' | 'auto' (OpenAI gpt-image).",
+      ),
+    output_format: z
+      .string()
+      .optional()
+      .describe(
+        "Output image format, e.g. 'png' | 'jpeg' | 'webp' (OpenAI gpt-image).",
+      ),
     model: z
       .string()
       .optional()
       .describe(
-        "Model id. Defaults to gemini-2.5-flash-image. Paid options: nano-banana-pro-preview, gemini-3-pro-image-preview.",
+        "Model id (optionally 'provider:nativeId'). Defaults to gemini-2.5-flash-image. Paid options: nano-banana-pro-preview, gemini-3-pro-image-preview.",
       ),
     output_dir: z
       .string()
@@ -77,9 +102,10 @@ export const generateImageConfig = {
       .boolean()
       .optional()
       .describe(
-        "Required (true) when invoking a model in the 'paid' cost tier. Refuses paid calls otherwise.",
+        "Required (true) when invoking a model in the 'paid' cost tier or one whose cost can't be verified. Refuses such calls otherwise.",
       ),
     temperature: z.number().min(0).max(2).optional(),
+    provider: providerInput,
     backend: backendInput,
   },
   outputSchema: {
@@ -91,6 +117,7 @@ export const generateImageConfig = {
       }),
     ),
     model: z.string(),
+    provider: z.string(),
     text: z.string().optional(),
     usage: z
       .object({
@@ -114,28 +141,41 @@ export interface GenerateImageArgs {
   output_dir?: string;
   confirm_paid?: boolean;
   temperature?: number;
-  backend?: Backend;
+  provider?: string;
+  backend?: string;
   input_images?: string[];
   aspect_ratio?: string;
   image_size?: string;
+  size?: string;
+  n?: number;
+  quality?: string;
+  background?: string;
+  output_format?: string;
 }
 
 export async function handleGenerateImage(args: GenerateImageArgs) {
   try {
-    const modelId = args.model ?? defaultModelFor("image_generation")?.id;
-    if (!modelId) {
-      return errorResult("No image-generation model available in registry.");
-    }
-    const entry = findModel(modelId);
-    const providerError = assertGeminiProvider(modelId);
-    if (providerError) return errorResult(providerError);
-    // Unknown ids have unverifiable cost — gate them like paid models so an
-    // off-registry paid model can't run up spend without explicit confirmation.
-    if ((!entry || entry.costTier === "paid") && args.confirm_paid !== true) {
+    const selected = await resolveSelection(args, "image_generation");
+    if ("error" in selected) return selected.error;
+    const { provider, model } = selected;
+
+    const capError = assertCapability(
+      model,
+      "image_generation",
+      "generate_image",
+    );
+    if (capError) return capError;
+
+    // Gate paid models and any model whose cost we can't verify, so an expensive
+    // or off-catalog model can't run up spend silently. A model with an
+    // authoritative/overlay price counts as verifiable (effectiveCostTier), so
+    // API-priced models from other providers aren't needlessly gated.
+    const tier = effectiveCostTier(model);
+    if ((tier == null || tier === "paid") && args.confirm_paid !== true) {
       return errorResult(
-        entry
-          ? `Model ${modelId} is in the 'paid' cost tier. Re-call with confirm_paid: true to proceed.`
-          : `Model ${modelId} is not in the registry, so its cost can't be verified. Re-call with confirm_paid: true to proceed.`,
+        tier === "paid"
+          ? `Model ${model.id} is in the 'paid' cost tier. Re-call with confirm_paid: true to proceed.`
+          : `Model ${model.id} has no verified cost. Re-call with confirm_paid: true to proceed.`,
       );
     }
 
@@ -147,22 +187,26 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       ? await loadInlineImages(args.input_images)
       : undefined;
 
-    const result = await generateImage({
-      model: modelId,
+    const result = await provider.generateImage({
+      model: model.id,
       prompt: args.prompt,
       outputDir,
       filenameFn: (mimeType, index) =>
         timestampedFilename(extensionFromMime(mimeType), index),
       temperature: args.temperature,
-      backend: args.backend,
       inputImages,
       aspectRatio: args.aspect_ratio,
       imageSize: args.image_size,
+      size: args.size,
+      n: args.n,
+      quality: args.quality,
+      background: args.background,
+      outputFormat: args.output_format,
     });
 
     if (result.files.length === 0) {
       return errorResult(
-        `Model ${modelId} returned no image data. Response text: ${result.text ?? "(none)"}`,
+        `Model ${model.id} returned no image data. Response text: ${result.text ?? "(none)"}`,
       );
     }
 
@@ -170,11 +214,11 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       ts: new Date().toISOString(),
       tool: "generate_image",
       model: result.model,
-      backend: args.backend ?? defaultBackend(),
+      backend: provider.id,
       promptTokens: result.usage?.promptTokens,
       completionTokens: result.usage?.completionTokens,
       imageCount: result.files.length,
-      costUsd: estimateCost(result.model, {
+      costUsd: estimateCost(model, {
         promptTokens: result.usage?.promptTokens,
         imageCount: result.files.length,
       }),
@@ -197,6 +241,7 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       structuredContent: {
         files: result.files,
         model: result.model,
+        provider: provider.id,
         text: result.text,
         usage: result.usage,
       },

@@ -2,13 +2,18 @@ export type {
   Capability,
   CostTier,
   ListFilter,
-  ModelEntry,
+  ModelPrice,
   Provider,
+  ProviderModel,
+  Selection,
 } from "./models/registry.js";
 export {
-  defaultModelFor,
-  findModel,
+  connectedProviders,
+  estimateCost,
   listModels,
-  MODELS,
+  priceLabel,
+  qualifiedId,
+  registerProviderFactory,
+  selectModel,
 } from "./models/registry.js";
 export { createServer } from "./server.js";

@@ -13,7 +13,7 @@ MCP server **and** CLI exposing Google Gemini/Vertex (and soon **OpenRouter** + 
 
 - **Next-milestone plan:** `docs/0.2.0-dynamic-providers.md` — dynamic provider registry, routing, cycle budget. **Read it before touching `src/models/registry.ts` or adding a provider.**
 - **Resume context:** `HANDOFF.md`.
-- Tools `src/tools/*` (thin) → provider `src/providers/gemini.ts` → `@google/genai`. Shared tool helpers `src/tools/shared.ts`. Registry `src/models/registry.ts`. CLI `src/cli.ts`. Analytics `src/lib/usage.ts` + web dashboard `src/lib/dashboard.ts`. Encrypted creds `src/lib/credentials.ts`.
+- Tools `src/tools/*` (thin) → resolve via registry `selectModel` → a `Provider` (`src/providers/types.ts`). Connectors: `GoogleProvider` (`src/providers/google.ts`, registered as `gemini`+`vertex`) over the SDK adapter `src/providers/gemini.ts` → `@google/genai`; `OpenAIProvider` (`src/providers/openai.ts`, native `fetch`, id `openai`). Add a provider = implement `Provider` + `registerProviderFactory` in `src/models/registry.ts` (provider registry + dynamic `listModels` + Q1 routing). Provider-neutral data types + cost helpers in `src/models/model.ts`. Shared tool helpers `src/tools/shared.ts`. CLI `src/cli.ts`. Analytics `src/lib/usage.ts` + web dashboard `src/lib/dashboard.ts`. Encrypted creds `src/lib/credentials.ts`. (0.2.0 Phases 1/2a/2b done — dynamic registry + hardening + direct OpenAI; video interface locked, exec is Phase 4. `MULTIMODAL_MCP_OFFLINE=1` forces static catalogs.)
 
 ## Workflow
 

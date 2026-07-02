@@ -19,8 +19,7 @@ import { aggregate, type GroupStat, readUsage } from "./lib/usage.js";
 import { detectVideoMimeType } from "./lib/video.js";
 import {
   type Capability,
-  findModel,
-  type Provider,
+  type ProviderModel,
   priceLabel,
 } from "./models/registry.js";
 import {
@@ -61,8 +60,9 @@ Commands:
   dashboard [--port 7777] [--open]
                                  Serve the usage dashboard (local web UI) until Ctrl+C
 
-Backends: gemini (default; GEMINI_API_KEY) or vertex (GCP_PROJECT_ID + ADC).
-Set MULTIMODAL_GOOGLE_BACKEND to change the default for every command.
+Providers: gemini (GEMINI_API_KEY), vertex (GCP_PROJECT_ID + ADC), openai (OPENAI_API_KEY).
+Pass --provider <id> (or a provider-qualified model, e.g. openai:gpt-image-1) to route.
+Set MULTIMODAL_GOOGLE_BACKEND (gemini|vertex) or MULTIMODAL_DEFAULT_PROVIDER to change the default.
 Usage is logged locally to ~/.multimodal-mcp/usage.jsonl (set MULTIMODAL_MCP_NO_USAGE_LOG=1 to disable).
 Set DAILY_BUDGET_USD to refuse model calls once today's estimated spend reaches it.
 `;
@@ -225,7 +225,7 @@ type Values = ReturnType<typeof parse>["values"];
 export async function cmdModels(values: Values): Promise<void> {
   const result = (await handleListModels({
     capability: values.capability as Capability | undefined,
-    provider: values.provider as Provider | undefined,
+    provider: values.provider,
     include_paid: values["include-paid"] ? true : undefined,
   })) as CliResult;
   if (result.isError) fail(textOf(result));
@@ -234,22 +234,14 @@ export async function cmdModels(values: Values): Promise<void> {
     return;
   }
   const sc = result.structuredContent as
-    | {
-        models: Array<{
-          id: string;
-          provider: string;
-          costTier: string;
-          capabilities: string[];
-        }>;
-        count: number;
-      }
+    | { models: Array<ProviderModel & { qualifiedId: string }>; count: number }
     | undefined;
   if (!sc) return;
   for (const m of sc.models) {
-    const entry = findModel(m.id);
-    const price = entry && priceLabel(entry);
+    const tier = m.costTier ? `, ${m.costTier}` : "";
+    const price = priceLabel(m);
     console.log(
-      `${m.id}  [${m.provider}, ${m.costTier}]  ${m.capabilities.join(", ")}${price ? `  ~${price}` : ""}`,
+      `${m.qualifiedId}  [${m.provider}${tier}]  ${m.capabilities.join(", ")}${price ? `  ~${price}` : ""}`,
     );
   }
   console.log(`\n${sc.count} models`);
@@ -262,6 +254,7 @@ async function cmdText(prompt: string, values: Values): Promise<void> {
     (await handleGenerateText({
       prompt,
       model: values.model,
+      provider: values.provider,
       backend: asBackend(values.backend),
     })) as CliResult,
   );
@@ -279,6 +272,7 @@ async function cmdAnalyze(
   const common = {
     prompt: values.prompt,
     model: values.model,
+    provider: values.provider,
     backend: asBackend(values.backend),
   };
   let result: CliResult;
@@ -311,6 +305,7 @@ async function cmdGenerate(prompt: string, values: Values): Promise<void> {
   const result = (await handleGenerateImage({
     prompt,
     model: values.model,
+    provider: values.provider,
     backend: asBackend(values.backend),
     output_dir: values.out,
     input_images: values.ref,
@@ -464,12 +459,18 @@ async function cmdDoctor(values: Values): Promise<void> {
     : stored.GEMINI_API_KEY
       ? "stored"
       : "none";
+  const openaiSrc = process.env.OPENAI_API_KEY
+    ? "env"
+    : stored.OPENAI_API_KEY
+      ? "stored"
+      : "none";
   const project = process.env.GCP_PROJECT_ID ?? stored.GCP_PROJECT_ID;
   const budget = dailyBudgetUsd();
   console.log("multimodal-mcp doctor");
   console.log(`  config dir:      ${configDir()}`);
   console.log(`  default backend: ${defaultBackend()}`);
   console.log(`  gemini key:      ${geminiSrc}`);
+  console.log(`  openai key:      ${openaiSrc}`);
   console.log(`  vertex project:  ${project ?? "none"}`);
   console.log(
     `  usage logging:   ${process.env.MULTIMODAL_MCP_NO_USAGE_LOG ? "off" : "on"}`,

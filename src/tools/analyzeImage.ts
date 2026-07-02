@@ -1,5 +1,7 @@
-import { detectImageMimeType } from "../lib/image.js";
-import { analyzeImage } from "../providers/gemini.js";
+import {
+  detectImageMimeType,
+  INLINE_IMAGE_THRESHOLD_BYTES,
+} from "../lib/image.js";
 import { makeAnalyzeTool } from "./shared.js";
 
 const { config, handle } = makeAnalyzeTool({
@@ -19,7 +21,7 @@ const { config, handle } = makeAnalyzeTool({
   defaultPrompt:
     "Describe this image in detail. Cover: (1) the main subject(s), (2) any visible text (transcribe verbatim if legible), (3) the setting and context, (4) notable details, layout, or unusual elements, (5) anything that would matter to someone using this for design, debugging, or analysis. Be specific.",
   detectMime: detectImageMimeType,
-  analyze: (opts) => analyzeImage(opts),
+  inlineThresholdBytes: INLINE_IMAGE_THRESHOLD_BYTES,
 });
 
 export const analyzeImageConfig = config;

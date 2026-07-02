@@ -72,7 +72,7 @@ describe("gemini provider", () => {
     const filePath = join(tmp, "small.png");
     await writeFile(filePath, Buffer.from("tiny-bytes"));
 
-    await gemini.analyzeImage({
+    await gemini.analyzeMedia({
       model: "gemini-2.5-flash",
       filePath,
       mimeType: "image/png",
@@ -104,7 +104,7 @@ describe("gemini provider", () => {
     const filePath = join(tmp, "big.mp4");
     await writeFile(filePath, Buffer.from("data"));
 
-    await gemini.analyzeVideo({
+    await gemini.analyzeMedia({
       model: "gemini-2.5-flash",
       filePath,
       mimeType: "video/mp4",
@@ -130,7 +130,7 @@ describe("gemini provider", () => {
     await writeFile(filePath, Buffer.from("data"));
 
     await expect(
-      gemini.analyzeVideo({
+      gemini.analyzeMedia({
         model: "gemini-2.5-flash",
         filePath,
         mimeType: "video/mp4",

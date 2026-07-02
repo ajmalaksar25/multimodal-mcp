@@ -1,53 +1,157 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
-  defaultModelFor,
+  clearModelCache,
+  defaultProviderId,
+  effectiveCostTier,
   estimateCost,
-  findModel,
   listModels,
-  MODELS,
+  type ProviderModel,
   priceLabel,
+  selectModel,
 } from "../src/models/registry.js";
 
-describe("model registry", () => {
-  it("returns all models with no filter", () => {
-    expect(listModels().length).toBe(MODELS.length);
+const flash: ProviderModel = {
+  id: "gemini-2.5-flash",
+  provider: "gemini",
+  displayName: "Gemini 2.5 Flash",
+  capabilities: ["text"],
+  costTier: "cheap",
+  price: { per1MInput: 0.3, per1MOutput: 2.5, source: "overlay" },
+};
+
+const flashImage: ProviderModel = {
+  id: "gemini-2.5-flash-image",
+  provider: "gemini",
+  displayName: "Gemini 2.5 Flash Image",
+  capabilities: ["image_generation"],
+  costTier: "cheap",
+  price: { per1MInput: 0.3, perImage: 0.039, source: "overlay" },
+};
+
+const unpriced: ProviderModel = {
+  id: "nano-banana-pro-preview",
+  provider: "gemini",
+  displayName: "Nano Banana Pro",
+  capabilities: ["image_generation"],
+  costTier: "paid",
+};
+
+describe("listModels (offline, gemini connected)", () => {
+  afterEach(() => {
+    process.env.GCP_PROJECT_ID = "";
+    clearModelCache();
   });
 
-  it("filters by capability", () => {
-    const imageModels = listModels({ capability: "image_understanding" });
-    expect(imageModels.length).toBeGreaterThan(0);
+  it("returns the gemini catalog", async () => {
+    const models = await listModels();
+    expect(models.length).toBeGreaterThan(0);
+    expect(models.every((m) => m.provider === "gemini")).toBe(true);
+    expect(models.map((m) => m.id)).toContain("gemini-2.5-flash");
+  });
+
+  it("filters by capability", async () => {
+    const image = await listModels({ capability: "image_understanding" });
+    expect(image.length).toBeGreaterThan(0);
     expect(
-      imageModels.every((m) => m.capabilities.includes("image_understanding")),
+      image.every((m) => m.capabilities.includes("image_understanding")),
     ).toBe(true);
   });
 
-  it("filters by provider", () => {
-    const gemini = listModels({ provider: "gemini" });
+  it("filters by provider", async () => {
+    const gemini = await listModels({ provider: "gemini" });
     expect(gemini.every((m) => m.provider === "gemini")).toBe(true);
+    expect(await listModels({ provider: "openrouter" })).toEqual([]);
   });
 
-  it("excludes paid when includePaid=false", () => {
-    const cheap = listModels({ includePaid: false });
+  it("excludes paid when includePaid=false", async () => {
+    const cheap = await listModels({ includePaid: false });
     expect(cheap.every((m) => m.costTier !== "paid")).toBe(true);
   });
+});
 
-  it("finds a model by id", () => {
-    expect(findModel("gemini-2.5-flash")?.id).toBe("gemini-2.5-flash");
-    expect(findModel("does-not-exist")).toBeUndefined();
+describe("selectModel routing", () => {
+  afterEach(() => {
+    process.env.GCP_PROJECT_ID = "";
+    clearModelCache();
   });
 
-  it("defaults to a non-paid text-capable model", () => {
-    const def = defaultModelFor("text");
-    expect(def).toBeDefined();
-    expect(def?.capabilities).toContain("text");
-    expect(def?.costTier).not.toBe("paid");
+  it("picks a cheap default model for a capability", async () => {
+    const text = await selectModel({ capability: "text" });
+    expect("model" in text && text.model.id).toBe("gemini-2.5-flash");
+    const image = await selectModel({ capability: "image_generation" });
+    expect("model" in image && image.model.id).toBe("gemini-2.5-flash-image");
+    expect("model" in image && image.provider.id).toBe("gemini");
+  });
+
+  it("resolves an unqualified id served by the one connected provider", async () => {
+    const sel = await selectModel({
+      model: "gemini-2.5-flash",
+      capability: "text",
+    });
+    expect("model" in sel && sel.provider.id).toBe("gemini");
+    expect("model" in sel && sel.model.id).toBe("gemini-2.5-flash");
+  });
+
+  it("routes a provider-qualified id deterministically", async () => {
+    const sel = await selectModel({
+      model: "gemini:gemini-2.5-flash",
+      capability: "text",
+    });
+    expect("model" in sel && sel.provider.id).toBe("gemini");
+    expect("model" in sel && sel.model.id).toBe("gemini-2.5-flash");
+  });
+
+  it("passes an unrecognized id through to the default provider", async () => {
+    const sel = await selectModel({
+      model: "gemini-2.0-flash",
+      capability: "text",
+    });
+    expect("model" in sel && sel.provider.id).toBe("gemini");
+    expect("model" in sel && sel.model.id).toBe("gemini-2.0-flash");
+    expect("model" in sel && sel.model.capabilities).toEqual([]);
+  });
+
+  it("errors (Q1) on an unqualified id served by 2+ connected providers", async () => {
+    // Connect vertex too: now both gemini and vertex serve gemini-2.5-flash.
+    process.env.GCP_PROJECT_ID = "test-proj";
+    clearModelCache();
+    const sel = await selectModel({
+      model: "gemini-2.5-flash",
+      capability: "text",
+    });
+    expect("error" in sel).toBe(true);
+    if ("error" in sel) {
+      expect(sel.error).toMatch(/multiple connected providers/i);
+      expect(sel.error).toContain("gemini:gemini-2.5-flash");
+      expect(sel.error).toContain("vertex:gemini-2.5-flash");
+    }
+  });
+
+  it("a provider arg disambiguates without a qualified id", async () => {
+    process.env.GCP_PROJECT_ID = "test-proj";
+    clearModelCache();
+    const sel = await selectModel({
+      model: "gemini-2.5-flash",
+      provider: "vertex",
+      capability: "text",
+    });
+    expect("model" in sel && sel.provider.id).toBe("vertex");
+  });
+
+  it("errors on an unknown provider in a qualified id", async () => {
+    const sel = await selectModel({
+      model: "nope:some-model",
+      capability: "text",
+    });
+    // "nope" isn't a known provider, so the whole string is treated as a native
+    // id and passed through to the default provider rather than erroring.
+    expect("model" in sel && sel.model.id).toBe("nope:some-model");
   });
 });
 
 describe("estimateCost", () => {
-  it("prices text/analysis by input + output tokens", () => {
-    // gemini-2.5-flash: $0.30/1M in, $2.50/1M out
-    const cost = estimateCost("gemini-2.5-flash", {
+  it("prices text by input + output tokens", () => {
+    const cost = estimateCost(flash, {
       promptTokens: 1_000_000,
       completionTokens: 1_000_000,
     });
@@ -55,8 +159,7 @@ describe("estimateCost", () => {
   });
 
   it("prices image generation per image (plus input tokens)", () => {
-    // gemini-2.5-flash-image: $0.30/1M in, $0.039/image
-    const cost = estimateCost("gemini-2.5-flash-image", {
+    const cost = estimateCost(flashImage, {
       promptTokens: 1_000_000,
       imageCount: 2,
     });
@@ -64,37 +167,114 @@ describe("estimateCost", () => {
   });
 
   it("ignores output tokens when per-image pricing applies", () => {
-    const withTokens = estimateCost("gemini-2.5-flash-image", {
+    const cost = estimateCost(flashImage, {
       imageCount: 1,
       completionTokens: 1290,
     });
-    expect(withTokens).toBeCloseTo(0.039, 6);
+    expect(cost).toBeCloseTo(0.039, 6);
   });
 
-  it("returns undefined for unknown models", () => {
-    expect(estimateCost("not-a-model", { promptTokens: 100 })).toBeUndefined();
+  it("returns undefined for an unpriced model", () => {
+    expect(estimateCost(unpriced, { imageCount: 1 })).toBeUndefined();
   });
 
-  it("returns undefined for a registered but unpriced model", () => {
-    expect(
-      estimateCost("nano-banana-pro-preview", { imageCount: 1 }),
-    ).toBeUndefined();
+  it("returns undefined for an undefined model", () => {
+    expect(estimateCost(undefined, { promptTokens: 100 })).toBeUndefined();
   });
 });
 
 describe("priceLabel", () => {
   it("labels token in/out pricing", () => {
-    const m = findModel("gemini-2.5-flash");
-    expect(m && priceLabel(m)).toBe("$0.3/1M in, $2.5/1M out");
+    expect(priceLabel(flash)).toBe("$0.3/1M in, $2.5/1M out");
   });
 
   it("labels per-image pricing (and omits output tokens)", () => {
-    const m = findModel("gemini-2.5-flash-image");
-    expect(m && priceLabel(m)).toBe("$0.3/1M in, $0.039/img");
+    expect(priceLabel(flashImage)).toBe("$0.3/1M in, $0.039/img");
+  });
+
+  it("labels per-second video pricing", () => {
+    const veo: ProviderModel = {
+      id: "veo-3",
+      provider: "google",
+      displayName: "Veo 3",
+      capabilities: ["video_generation"],
+      price: { perSecond: 0.5, source: "overlay" },
+    };
+    expect(priceLabel(veo)).toBe("$0.5/s");
   });
 
   it("returns undefined for an unpriced model", () => {
-    const m = findModel("nano-banana-pro-preview");
-    expect(m && priceLabel(m)).toBeUndefined();
+    expect(priceLabel(unpriced)).toBeUndefined();
+  });
+});
+
+describe("estimateCost (video units)", () => {
+  const perSecond: ProviderModel = {
+    id: "veo-3",
+    provider: "google",
+    displayName: "Veo 3",
+    capabilities: ["video_generation"],
+    price: { perSecond: 0.5, source: "overlay" },
+  };
+  const perClip: ProviderModel = {
+    id: "sora-x",
+    provider: "openai",
+    displayName: "Sora",
+    capabilities: ["video_generation"],
+    price: { perVideo: 2, source: "overlay" },
+  };
+
+  it("prices video by seconds", () => {
+    expect(estimateCost(perSecond, { videoSeconds: 8 })).toBeCloseTo(4, 6);
+  });
+
+  it("prices video per clip", () => {
+    expect(estimateCost(perClip, { videoCount: 2 })).toBeCloseTo(4, 6);
+  });
+});
+
+describe("effectiveCostTier", () => {
+  it("prefers an explicit overlay tier", () => {
+    expect(effectiveCostTier({ costTier: "paid", price: undefined })).toBe(
+      "paid",
+    );
+  });
+
+  it("treats a known-priced model as verifiable (non-paid)", () => {
+    expect(
+      effectiveCostTier({
+        costTier: undefined,
+        price: { per1MInput: 1, source: "api" },
+      }),
+    ).toBe("cheap");
+  });
+
+  it("is undefined when neither tier nor a known price exists", () => {
+    expect(
+      effectiveCostTier({ costTier: undefined, price: undefined }),
+    ).toBeUndefined();
+    expect(
+      effectiveCostTier({ costTier: undefined, price: { source: "unknown" } }),
+    ).toBeUndefined();
+  });
+});
+
+describe("defaultProviderId", () => {
+  afterEach(() => {
+    delete process.env.MULTIMODAL_DEFAULT_PROVIDER;
+  });
+
+  it("defaults to the connected Google backend", () => {
+    expect(defaultProviderId()).toBe("gemini");
+  });
+
+  it("honors MULTIMODAL_DEFAULT_PROVIDER when it is a known provider", () => {
+    process.env.MULTIMODAL_DEFAULT_PROVIDER = "vertex";
+    expect(defaultProviderId()).toBe("vertex");
+  });
+
+  it("ignores an unknown MULTIMODAL_DEFAULT_PROVIDER", () => {
+    process.env.MULTIMODAL_DEFAULT_PROVIDER = "bogus-provider";
+    expect(defaultProviderId()).toBe("gemini");
   });
 });

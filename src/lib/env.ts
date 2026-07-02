@@ -21,6 +21,8 @@ const envSchema = z.object({
   GEMINI_API_KEY: z.string().optional(),
   GCP_PROJECT_ID: z.string().optional(),
   GCP_LOCATION: z.string().optional(),
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_BASE_URL: z.string().optional(),
   MULTIMODAL_GOOGLE_BACKEND: z.enum(["gemini", "vertex"]).optional(),
   DAILY_BUDGET_USD: z.string().optional(),
 });
@@ -41,11 +43,67 @@ export function dailyBudgetUsd(): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
+// Deterministic/air-gapped mode: connectors skip live model discovery and use
+// their bundled catalog. Read live from process.env so it can be toggled per
+// process or in tests.
+export function isOffline(): boolean {
+  const v = process.env.MULTIMODAL_MCP_OFFLINE;
+  return v === "1" || v === "true";
+}
+
 // Encrypted store is consulted only when an env var is absent, so env always wins.
 let _stored: Credentials | null = null;
 function stored(): Credentials {
   if (_stored === null) _stored = loadStoredCredentials();
   return _stored;
+}
+
+// A Google provider is a routing candidate only when its credentials are
+// configured. Read process.env live (so tests/sessions that set keys after
+// import are honored) and fall back to the encrypted store.
+export function geminiConfigured(): boolean {
+  try {
+    return Boolean(process.env.GEMINI_API_KEY ?? stored().GEMINI_API_KEY);
+  } catch {
+    return false;
+  }
+}
+
+export function vertexConfigured(): boolean {
+  try {
+    return Boolean(process.env.GCP_PROJECT_ID ?? stored().GCP_PROJECT_ID);
+  } catch {
+    return false;
+  }
+}
+
+export function openaiConfigured(): boolean {
+  try {
+    return Boolean(process.env.OPENAI_API_KEY ?? stored().OPENAI_API_KEY);
+  } catch {
+    return false;
+  }
+}
+
+export function requireOpenAIKey(): string {
+  // Read live from process.env (|| so an empty string falls through), then the
+  // encrypted store — mirrors openaiConfigured() and stays honest in tests.
+  const key = process.env.OPENAI_API_KEY || stored().OPENAI_API_KEY;
+  if (!key) {
+    throw new Error(
+      "OPENAI_API_KEY is not set. Create one at https://platform.openai.com/api-keys, or run `multimodal-mcp login`.",
+    );
+  }
+  return key;
+}
+
+// OpenAI-compatible base URL (override for Azure/proxies); defaults to OpenAI.
+export function openaiBaseUrl(): string {
+  return (
+    process.env.OPENAI_BASE_URL ??
+    env.OPENAI_BASE_URL ??
+    "https://api.openai.com/v1"
+  ).replace(/\/+$/, "");
 }
 
 export function requireGeminiKey(): string {

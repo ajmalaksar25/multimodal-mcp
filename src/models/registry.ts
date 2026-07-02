@@ -1,176 +1,305 @@
-export type Capability =
-  | "text"
-  | "image_understanding"
-  | "video_understanding"
-  | "image_generation"
-  | "video_generation"
-  | "audio_understanding"
-  | "embedding";
+import {
+  geminiConfigured,
+  openaiConfigured,
+  vertexConfigured,
+} from "../lib/env.js";
+import { defaultBackend } from "../providers/gemini.js";
+import { GoogleProvider } from "../providers/google.js";
+import { OpenAIProvider } from "../providers/openai.js";
+import type { Provider } from "../providers/types.js";
+import {
+  type Capability,
+  effectiveCostTier,
+  type ProviderModel,
+} from "./model.js";
 
-export type Provider = "gemini" | "vertex" | "openrouter";
+export type { Provider } from "../providers/types.js";
+export type {
+  Capability,
+  CostTier,
+  ModelPrice,
+  ProviderModel,
+} from "./model.js";
+export {
+  effectiveCostTier,
+  estimateCost,
+  priceLabel,
+  qualifiedId,
+} from "./model.js";
 
-export type CostTier = "free" | "cheap" | "paid";
-
-export interface ModelEntry {
+// A pluggable connector entry: how to tell if it's connected (creds present)
+// and how to build an instance. Adding a provider = pushing a factory here (or
+// via registerProviderFactory) — never per-model hardcoding.
+interface ProviderFactory {
   id: string;
-  provider: Provider;
-  displayName: string;
-  capabilities: Capability[];
-  costTier: CostTier;
-  contextWindow?: number;
-  notes?: string;
-  // USD prices, paid/standard tier, approximate, as of 2026-06
-  // (https://ai.google.dev/gemini-api/docs/pricing). Used only for cost
-  // estimation in usage stats; absent prices yield an "unknown" estimate.
-  pricePer1MInput?: number;
-  pricePer1MOutput?: number;
-  pricePerImage?: number;
+  isConnected: () => boolean;
+  create: () => Provider;
 }
 
-export const MODELS: ModelEntry[] = [
+const FACTORIES: ProviderFactory[] = [
   {
-    id: "gemini-2.5-flash",
-    provider: "gemini",
-    displayName: "Gemini 2.5 Flash",
-    capabilities: [
-      "text",
-      "image_understanding",
-      "video_understanding",
-      "audio_understanding",
-    ],
-    costTier: "cheap",
-    contextWindow: 1_000_000,
-    notes: "Fast, cheap multimodal default.",
-    pricePer1MInput: 0.3,
-    pricePer1MOutput: 2.5,
+    id: "gemini",
+    isConnected: geminiConfigured,
+    create: () => new GoogleProvider("gemini", "gemini"),
   },
   {
-    id: "gemini-2.5-pro",
-    provider: "gemini",
-    displayName: "Gemini 2.5 Pro",
-    capabilities: [
-      "text",
-      "image_understanding",
-      "video_understanding",
-      "audio_understanding",
-    ],
-    costTier: "paid",
-    contextWindow: 2_000_000,
-    notes: "Higher quality reasoning, longer context.",
-    // Base tier (prompts <=200k tokens); higher above that.
-    pricePer1MInput: 1.25,
-    pricePer1MOutput: 10,
+    id: "vertex",
+    isConnected: vertexConfigured,
+    create: () => new GoogleProvider("vertex", "vertex"),
   },
   {
-    id: "gemini-2.5-flash-image",
-    provider: "gemini",
-    displayName: "Gemini 2.5 Flash Image (Nano Banana)",
-    capabilities: ["image_generation"],
-    costTier: "cheap",
-    notes: "Default image-generation model; cheap text-to-image and edits.",
-    pricePer1MInput: 0.3,
-    pricePerImage: 0.039,
-  },
-  {
-    id: "nano-banana-pro-preview",
-    provider: "gemini",
-    displayName: "Nano Banana Pro (preview)",
-    capabilities: ["image_generation"],
-    costTier: "paid",
-    notes:
-      "Higher-quality image generation; preview, paid tier. Requires confirm_paid: true.",
-    // Intentionally unpriced: preview pricing isn't pinned publicly, so cost is
-    // reported as unknown rather than guessed.
-  },
-  {
-    id: "gemini-3-pro-image-preview",
-    provider: "gemini",
-    displayName: "Gemini 3 Pro Image (preview)",
-    capabilities: ["image_generation"],
-    costTier: "paid",
-    notes:
-      "Gemini 3 Pro image generation; preview, paid tier. Requires confirm_paid: true.",
-    pricePer1MInput: 2,
-    // Per-image price for 1K/2K output; 4K is ~$0.24.
-    pricePerImage: 0.134,
+    id: "openai",
+    isConnected: openaiConfigured,
+    create: () => new OpenAIProvider(),
   },
 ];
 
+// Phase 2+ connectors (e.g. OpenRouter) register themselves through this.
+export function registerProviderFactory(factory: ProviderFactory): void {
+  const existing = FACTORIES.findIndex((f) => f.id === factory.id);
+  if (existing >= 0) FACTORIES[existing] = factory;
+  else FACTORIES.push(factory);
+}
+
+// Providers whose credentials are configured — the routing candidates. The
+// genuinely-ambiguous case (a model served by 2+ of these) is what Q1 governs.
+export function connectedProviders(): Provider[] {
+  return FACTORIES.filter((f) => f.isConnected()).map((f) => f.create());
+}
+
+// Build any known provider by id regardless of whether it's connected, so a
+// provider-qualified id still routes (and fails with a clear creds error at
+// call time) even when that provider isn't the configured default.
+function providerInstance(id: string): Provider | undefined {
+  return FACTORIES.find((f) => f.id === id)?.create();
+}
+
+// The default provider id (which provider supplies the default model when none
+// is named). Precedence: MULTIMODAL_DEFAULT_PROVIDER (any known provider) →
+// the configured Google backend if connected → the first connected provider →
+// the Google backend. Provider-neutral, so an OpenAI/other-only deployment can
+// be the default without touching Google.
+export function defaultProviderId(): string {
+  const configured = process.env.MULTIMODAL_DEFAULT_PROVIDER;
+  if (configured && FACTORIES.some((f) => f.id === configured))
+    return configured;
+  const backend = defaultBackend();
+  if (FACTORIES.some((f) => f.id === backend && f.isConnected()))
+    return backend;
+  return FACTORIES.find((f) => f.isConnected())?.id ?? backend;
+}
+
+const knownProviderIds = (): string[] => FACTORIES.map((f) => f.id);
+
+// --- Live model aggregation (briefly cached) --------------------------------
+
+interface CacheEntry {
+  at: number;
+  models: ProviderModel[];
+}
+const CACHE_TTL_MS = 60_000;
+const _cache = new Map<string, CacheEntry>();
+
+// Test seam: drop cached discovery so the next list/route refetches.
+export function clearModelCache(): void {
+  _cache.clear();
+}
+
+async function modelsForProvider(p: Provider): Promise<ProviderModel[]> {
+  const hit = _cache.get(p.id);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.models;
+  // The provider itself falls back to a static seed on failure, so this never
+  // throws for transient discovery problems.
+  const models = await p.listModels();
+  _cache.set(p.id, { at: Date.now(), models });
+  return models;
+}
+
 export interface ListFilter {
   capability?: Capability;
-  provider?: Provider;
+  provider?: string;
   includePaid?: boolean;
 }
 
-export function listModels(filter: ListFilter = {}): ModelEntry[] {
-  return MODELS.filter((m) => {
+// Merge live models across connected providers, filtered. The calling LLM reads
+// the returned cards (description + price + capabilities) to choose.
+export async function listModels(
+  filter: ListFilter = {},
+): Promise<ProviderModel[]> {
+  const providers = connectedProviders();
+  const scoped = filter.provider
+    ? providers.filter((p) => p.id === filter.provider)
+    : providers;
+  const lists = await Promise.all(scoped.map((p) => modelsForProvider(p)));
+  return lists.flat().filter((m) => {
     if (filter.capability && !m.capabilities.includes(filter.capability)) {
       return false;
     }
-    if (filter.provider && m.provider !== filter.provider) {
-      return false;
-    }
-    if (filter.includePaid === false && m.costTier === "paid") {
-      return false;
-    }
+    if (filter.includePaid === false && m.costTier === "paid") return false;
     return true;
   });
 }
 
-export function findModel(id: string): ModelEntry | undefined {
-  return MODELS.find((m) => m.id === id);
+// --- Routing / model selection (Q1: error-and-list on ambiguity) ------------
+
+export interface Selection {
+  provider: Provider;
+  model: ProviderModel;
 }
 
-export function defaultModelFor(
+// Split "provider:nativeId" only when the prefix is a known provider id;
+// otherwise treat the whole string as a native id (Gemini ids have no colon,
+// OpenRouter ids use a slash).
+function splitQualified(id: string): { providerId?: string; nativeId: string } {
+  const idx = id.indexOf(":");
+  if (idx > 0) {
+    const prefix = id.slice(0, idx);
+    if (knownProviderIds().includes(prefix)) {
+      return { providerId: prefix, nativeId: id.slice(idx + 1) };
+    }
+  }
+  return { nativeId: id };
+}
+
+// A model id we don't recognize: pass it through to the chosen provider, which
+// validates it server-side. Cost is unknown, so paid generation stays gated.
+function unknownModel(providerId: string, id: string): ProviderModel {
+  return {
+    id,
+    provider: providerId,
+    displayName: id,
+    capabilities: [],
+  };
+}
+
+function pickCapable(
+  models: ProviderModel[],
   capability: Capability,
-  includePaid = false,
-): ModelEntry | undefined {
-  const cheapMatch = listModels({ capability }).find(
-    (m) => m.costTier !== "paid",
-  );
-  if (cheapMatch) return cheapMatch;
-  if (includePaid) return listModels({ capability })[0];
-  return undefined;
+  includePaid: boolean,
+): ProviderModel | undefined {
+  const capable = models.filter((m) => m.capabilities.includes(capability));
+  const nonPaid = capable.find((m) => effectiveCostTier(m) !== "paid");
+  if (nonPaid) return nonPaid;
+  return includePaid ? capable[0] : undefined;
 }
 
-export interface UsageCounts {
-  promptTokens?: number;
-  completionTokens?: number;
-  imageCount?: number;
+export interface SelectArgs {
+  model?: string;
+  provider?: string;
+  capability: Capability;
 }
 
-// Estimate the USD cost of a call from the model's price entry. Image-gen
-// models bill per image (pricePerImage); others bill per output token. Returns
-// undefined when no applicable price is known, so callers can show "unknown".
-export function estimateCost(
-  modelId: string,
-  usage: UsageCounts,
-): number | undefined {
-  const m = findModel(modelId);
-  if (!m) return undefined;
-  let cost = 0;
-  let known = false;
-  if (m.pricePer1MInput != null && usage.promptTokens != null) {
-    cost += (usage.promptTokens / 1_000_000) * m.pricePer1MInput;
-    known = true;
+// Resolve a tool call to a concrete (provider, model). Returns an error string
+// (never throws) for the cases the caller must surface: unknown provider, an
+// ambiguous unqualified id, or no provider configured.
+export async function selectModel(
+  args: SelectArgs,
+): Promise<Selection | { error: string }> {
+  const providers = connectedProviders();
+
+  if (args.model) return selectNamed(args.model, args.provider, providers);
+
+  // No model named → curated default for the capability. An explicit provider
+  // arg is honored as-is (even if unconnected, so its creds error surfaces);
+  // otherwise prefer a connected provider over the buildable default so the
+  // default still works when a non-default provider is the only one connected.
+  const preferred = args.provider
+    ? (providers.find((p) => p.id === args.provider) ??
+      providerInstance(args.provider))
+    : (providers.find((p) => p.id === defaultProviderId()) ??
+      providers[0] ??
+      providerInstance(defaultProviderId()));
+  if (!preferred) {
+    return args.provider
+      ? {
+          error: `Unknown provider "${args.provider}". Known providers: ${knownProviderIds().join(", ")}.`,
+        }
+      : { error: noProvidersError() };
   }
-  if (m.pricePerImage != null && usage.imageCount != null) {
-    cost += usage.imageCount * m.pricePerImage;
-    known = true;
-  } else if (m.pricePer1MOutput != null && usage.completionTokens != null) {
-    cost += (usage.completionTokens / 1_000_000) * m.pricePer1MOutput;
-    known = true;
+  for (const p of [
+    preferred,
+    ...providers.filter((x) => x.id !== preferred.id),
+  ]) {
+    const models = await modelsForProvider(p);
+    const defId = p.defaultModelId(args.capability);
+    const model =
+      (defId && models.find((m) => m.id === defId)) ??
+      pickCapable(models, args.capability, false);
+    if (model) return { provider: p, model };
   }
-  // Round to micro-dollars so stored/aggregated values stay free of float noise.
-  return known ? Math.round(cost * 1_000_000) / 1_000_000 : undefined;
+  return {
+    error: `No ${args.capability} model available from connected providers (${providerList(providers)}).`,
+  };
 }
 
-// Compact human label of a model's price, or undefined if it has no price set.
-export function priceLabel(m: ModelEntry): string | undefined {
-  const parts: string[] = [];
-  if (m.pricePer1MInput != null) parts.push(`$${m.pricePer1MInput}/1M in`);
-  if (m.pricePerImage != null) parts.push(`$${m.pricePerImage}/img`);
-  else if (m.pricePer1MOutput != null)
-    parts.push(`$${m.pricePer1MOutput}/1M out`);
-  return parts.length > 0 ? parts.join(", ") : undefined;
+async function selectNamed(
+  modelArg: string,
+  providerArg: string | undefined,
+  providers: Provider[],
+): Promise<Selection | { error: string }> {
+  const { providerId, nativeId } = splitQualified(modelArg);
+
+  // Provider-qualified → deterministic route (works even if not the default).
+  if (providerId) {
+    const p =
+      providers.find((x) => x.id === providerId) ??
+      providerInstance(providerId);
+    if (!p) {
+      return {
+        error: `Unknown provider "${providerId}" in model id "${modelArg}". Known providers: ${knownProviderIds().join(", ")}.`,
+      };
+    }
+    const models = await modelsForProvider(p);
+    const model =
+      models.find((m) => m.id === nativeId) ?? unknownModel(p.id, nativeId);
+    return { provider: p, model };
+  }
+
+  // Unqualified + explicit provider arg → scope to that provider.
+  if (providerArg) {
+    const p =
+      providers.find((x) => x.id === providerArg) ??
+      providerInstance(providerArg);
+    if (!p) {
+      return {
+        error: `Unknown provider "${providerArg}". Known providers: ${knownProviderIds().join(", ")}.`,
+      };
+    }
+    const models = await modelsForProvider(p);
+    const model =
+      models.find((m) => m.id === modelArg) ?? unknownModel(p.id, modelArg);
+    return { provider: p, model };
+  }
+
+  if (providers.length === 0) return { error: noProvidersError() };
+
+  // Unqualified, no provider arg → find which connected providers serve it.
+  const matches: Selection[] = [];
+  for (const p of providers) {
+    const model = (await modelsForProvider(p)).find((m) => m.id === modelArg);
+    if (model) matches.push({ provider: p, model });
+  }
+  if (matches.length === 1) return matches[0] as Selection;
+  if (matches.length > 1) {
+    const options = matches
+      .map((m) => `  - ${m.provider.id}:${modelArg}`)
+      .join("\n");
+    return {
+      error: `Model "${modelArg}" is served by multiple connected providers. Re-call with a provider-qualified id:\n${options}`,
+    };
+  }
+
+  // Recognized by no provider — route to the default and pass it through.
+  const fallback =
+    providers.find((p) => p.id === defaultProviderId()) ?? providers[0];
+  if (!fallback) return { error: noProvidersError() };
+  return { provider: fallback, model: unknownModel(fallback.id, modelArg) };
+}
+
+function providerList(providers: Provider[]): string {
+  return providers.length > 0 ? providers.map((p) => p.id).join(", ") : "none";
+}
+
+function noProvidersError(): string {
+  return "No providers configured. Set GEMINI_API_KEY (or GCP_PROJECT_ID for Vertex), or run `multimodal-mcp setup`.";
 }

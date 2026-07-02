@@ -1,36 +1,35 @@
 import { z } from "zod";
-import { logUsage } from "../lib/usage.js";
-import { defaultModelFor, estimateCost } from "../models/registry.js";
 import {
-  type Backend,
-  defaultBackend,
-  generateText as providerGenerate,
-} from "../providers/gemini.js";
-import {
-  assertGeminiProvider,
   backendInput,
   budgetGuard,
   errorResult,
+  logResult,
+  providerInput,
+  resolveSelection,
 } from "./shared.js";
 
 export const generateTextConfig = {
   title: "Generate Text",
   description:
-    "Generate text from a Gemini model. Useful for cheap structured output or a second-opinion call. Defaults to a cheap text-capable model.",
+    "Generate text from a connected provider's model. Useful for cheap structured output or a second-opinion call. Defaults to a cheap text-capable model.",
   inputSchema: {
     prompt: z.string().min(1).describe("The user prompt."),
     model: z
       .string()
       .optional()
-      .describe("Model id. Defaults to a cheap text-capable model."),
+      .describe(
+        "Model id (optionally 'provider:nativeId'). Defaults to a cheap text-capable model.",
+      ),
     system: z.string().optional().describe("Optional system instruction."),
     temperature: z.number().min(0).max(2).optional(),
     max_output_tokens: z.number().int().positive().optional(),
+    provider: providerInput,
     backend: backendInput,
   },
   outputSchema: {
     text: z.string(),
     model: z.string(),
+    provider: z.string(),
     usage: z
       .object({
         promptTokens: z.number().optional(),
@@ -53,44 +52,32 @@ export interface GenerateTextArgs {
   system?: string;
   temperature?: number;
   max_output_tokens?: number;
-  backend?: Backend;
+  provider?: string;
+  backend?: string;
 }
 
 export async function handleGenerateText(args: GenerateTextArgs) {
   try {
-    const modelId = args.model ?? defaultModelFor("text")?.id;
-    if (!modelId) {
-      return errorResult("No text-capable model available in registry.");
-    }
-    const providerError = assertGeminiProvider(modelId);
-    if (providerError) return errorResult(providerError);
+    const selected = await resolveSelection(args, "text");
+    if ("error" in selected) return selected.error;
+    const { provider, model } = selected;
+
     const blocked = await budgetGuard();
     if (blocked) return blocked;
 
-    const result = await providerGenerate({
-      model: modelId,
+    const result = await provider.generateText({
+      model: model.id,
       prompt: args.prompt,
       system: args.system,
       temperature: args.temperature,
       maxOutputTokens: args.max_output_tokens,
-      backend: args.backend,
     });
-    await logUsage({
-      ts: new Date().toISOString(),
-      tool: "generate_text",
-      model: result.model,
-      backend: args.backend ?? defaultBackend(),
-      promptTokens: result.usage?.promptTokens,
-      completionTokens: result.usage?.completionTokens,
-      costUsd: estimateCost(result.model, {
-        promptTokens: result.usage?.promptTokens,
-        completionTokens: result.usage?.completionTokens,
-      }),
-    });
+    await logResult("generate_text", provider.id, model, result);
 
     const output = {
       text: result.text,
       model: result.model,
+      provider: provider.id,
       usage: result.usage,
     };
     return {

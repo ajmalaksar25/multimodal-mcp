@@ -1,5 +1,7 @@
-import { detectAudioMimeType } from "../lib/audio.js";
-import { analyzeAudio } from "../providers/gemini.js";
+import {
+  detectAudioMimeType,
+  INLINE_AUDIO_THRESHOLD_BYTES,
+} from "../lib/audio.js";
 import { makeAnalyzeTool } from "./shared.js";
 
 const { config, handle } = makeAnalyzeTool({
@@ -19,7 +21,7 @@ const { config, handle } = makeAnalyzeTool({
   defaultPrompt:
     "Transcribe this audio verbatim. If multiple speakers are present, label them as Speaker 1, Speaker 2, etc. Insert [HH:MM:SS] timestamps at sentence boundaries. After the transcript, add a one-paragraph summary.",
   detectMime: detectAudioMimeType,
-  analyze: (opts) => analyzeAudio(opts),
+  inlineThresholdBytes: INLINE_AUDIO_THRESHOLD_BYTES,
 });
 
 export const analyzeAudioConfig = config;
