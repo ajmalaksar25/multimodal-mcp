@@ -33,6 +33,7 @@ import { handleAnalyzeImage } from "./tools/analyzeImage.js";
 import { handleAnalyzeVideo } from "./tools/analyzeVideo.js";
 import { handleGenerateImage } from "./tools/generateImage.js";
 import { handleGenerateText } from "./tools/generateText.js";
+import { handleGenerateVideo } from "./tools/generateVideo.js";
 import { handleListModels } from "./tools/listModels.js";
 
 const HELP = `multimodal-mcp — Google multimodal models for agents and the terminal
@@ -55,6 +56,9 @@ Commands:
   generate <prompt> [--out dir] [--model m] [--backend b] [--ref path]...
            [--aspect 16:9] [--size 2K] [--confirm-paid]
                                  Generate or edit an image (repeat --ref for image-to-image)
+  video <prompt> [--out dir] [--model m] [--ref path] [--duration 8]
+           [--aspect 16:9] [--resolution 720p] [--audio] [--confirm-paid]
+                                 Generate a video (Veo; long-running, paid — needs --confirm-paid)
   stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--by-day] [--json]
                                  Show local usage: calls, tokens, and estimated cost
   dashboard [--port 7777] [--open]
@@ -317,6 +321,31 @@ async function cmdGenerate(prompt: string, values: Values): Promise<void> {
   console.log(textOf(result));
 }
 
+async function cmdVideo(prompt: string, values: Values): Promise<void> {
+  if (!prompt)
+    fail("Usage: multimodal-mcp video <prompt> [--ref path] [options]");
+  const duration = values.duration ? Number(values.duration) : undefined;
+  if (duration !== undefined && !Number.isFinite(duration)) {
+    fail(`Invalid --duration: ${values.duration}`);
+  }
+  const result = (await handleGenerateVideo({
+    prompt,
+    model: values.model,
+    provider: values.provider,
+    backend: asBackend(values.backend),
+    output_dir: values.out,
+    input_images: values.ref,
+    duration_sec: duration,
+    aspect_ratio: values.aspect,
+    resolution: values.resolution,
+    negative_prompt: values.negative,
+    generate_audio: values.audio ? true : undefined,
+    confirm_paid: values["confirm-paid"] ? true : undefined,
+  })) as CliResult;
+  if (result.isError) fail(textOf(result));
+  console.log(textOf(result));
+}
+
 export function fmtUsd(n: number): string {
   if (n > 0 && n < 0.0001) return "<$0.0001";
   return n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`;
@@ -490,6 +519,10 @@ function parse() {
       ref: { type: "string", multiple: true },
       aspect: { type: "string" },
       size: { type: "string" },
+      duration: { type: "string" },
+      resolution: { type: "string" },
+      negative: { type: "string" },
+      audio: { type: "boolean" },
       "confirm-paid": { type: "boolean" },
       capability: { type: "string" },
       provider: { type: "string" },
@@ -543,6 +576,9 @@ async function main(): Promise<void> {
       break;
     case "generate":
       await cmdGenerate(rest.join(" ") || (values.prompt ?? ""), values);
+      break;
+    case "video":
+      await cmdVideo(rest.join(" ") || (values.prompt ?? ""), values);
       break;
     case "stats":
       await cmdStats(values);

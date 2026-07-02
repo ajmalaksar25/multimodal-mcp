@@ -6,6 +6,7 @@ import {
   analyzeMedia as geminiAnalyzeMedia,
   generateImage as geminiGenerateImage,
   generateText as geminiGenerateText,
+  generateVideo as geminiGenerateVideo,
   listRawModels,
   validateBackend,
 } from "./gemini.js";
@@ -15,6 +16,8 @@ import type {
   GenerateImageResult,
   GenerateResult,
   GenerateTextOptions,
+  GenerateVideoOptions,
+  GenerateVideoResult,
   Provider,
 } from "./types.js";
 
@@ -94,6 +97,34 @@ const GEMINI_CATALOG: CatalogEntry[] = [
     // Per-image price for 1K/2K output; 4K is ~$0.24.
     price: { per1MInput: 2, perImage: 0.134, source: "overlay" },
   },
+  {
+    id: "veo-3.1-generate-preview",
+    displayName: "Veo 3.1 (preview)",
+    description:
+      "Text-to-video and image-to-video with audio; preview, paid. Requires confirm_paid: true. Long-running (30s–several min).",
+    capabilities: ["video_generation"],
+    costTier: "paid",
+    // Approximate per-second pricing (with audio); overlay estimate.
+    price: { perSecond: 0.4, source: "overlay" },
+  },
+  {
+    id: "veo-3.1-fast-generate-preview",
+    displayName: "Veo 3.1 Fast (preview)",
+    description:
+      "Faster, cheaper Veo 3.1 video generation; preview, paid. Requires confirm_paid: true.",
+    capabilities: ["video_generation"],
+    costTier: "paid",
+    price: { perSecond: 0.15, source: "overlay" },
+  },
+  {
+    id: "veo-3.1-lite-generate-preview",
+    displayName: "Veo 3.1 Lite (preview)",
+    description:
+      "Cheapest Veo 3.1 tier; preview, paid. Requires confirm_paid: true.",
+    capabilities: ["video_generation"],
+    costTier: "paid",
+    price: { perSecond: 0.1, source: "overlay" },
+  },
 ];
 
 const CATALOG_BY_ID = new Map(GEMINI_CATALOG.map((e) => [e.id, e]));
@@ -107,6 +138,7 @@ const GEMINI_DEFAULTS: Partial<Record<Capability, string>> = {
   video_understanding: "gemini-2.5-flash",
   audio_understanding: "gemini-2.5-flash",
   image_generation: "gemini-2.5-flash-image",
+  video_generation: "veo-3.1-fast-generate-preview",
 };
 
 // Gemini's `supportedActions` only flags `generateContent`, so capabilities are
@@ -205,5 +237,9 @@ export class GoogleProvider implements Provider {
 
   generateImage(opts: GenerateImageOptions): Promise<GenerateImageResult> {
     return geminiGenerateImage({ ...opts, backend: this.backend });
+  }
+
+  generateVideo(opts: GenerateVideoOptions): Promise<GenerateVideoResult> {
+    return geminiGenerateVideo({ ...opts, backend: this.backend });
   }
 }

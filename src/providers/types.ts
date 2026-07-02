@@ -57,6 +57,8 @@ export interface GenerateVideoOptions {
   aspectRatio?: string;
   resolution?: string; // e.g. "720p" | "1080p" | "1280x720"
   negativePrompt?: string;
+  generateAudio?: boolean;
+  n?: number; // number of clips
   inputImages?: ImageBytes[]; // first-frame / reference conditioning
   processingTimeoutMs?: number;
   providerParams?: Record<string, unknown>;

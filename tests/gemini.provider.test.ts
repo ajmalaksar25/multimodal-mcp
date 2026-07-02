@@ -262,4 +262,75 @@ describe("gemini provider", () => {
     ).rejects.toThrow(/400/);
     expect(gen).toHaveBeenCalledTimes(1);
   });
+
+  it("generateVideo submits, polls to done, and writes the video", async () => {
+    const generateVideos = vi
+      .fn()
+      .mockResolvedValue({ name: "op/1", done: false });
+    const getVideosOperation = vi
+      .fn()
+      .mockResolvedValueOnce({ name: "op/1", done: false })
+      .mockResolvedValueOnce({
+        name: "op/1",
+        done: true,
+        response: {
+          generatedVideos: [
+            {
+              video: {
+                videoBytes: Buffer.from("fake-mp4").toString("base64"),
+                mimeType: "video/mp4",
+              },
+            },
+          ],
+        },
+      });
+    gemini.setClient(
+      "gemini",
+      fakeClient({
+        models: { generateVideos },
+        operations: { getVideosOperation },
+      }),
+    );
+
+    const result = await gemini.generateVideo({
+      model: "veo-3.1-fast-generate-preview",
+      prompt: "a wave",
+      outputDir: tmp,
+      filenameFn: (_mime, i) => `clip-${i}.mp4`,
+      durationSec: 4,
+      pollIntervalMs: 1,
+    });
+
+    expect(generateVideos).toHaveBeenCalledOnce();
+    expect(getVideosOperation).toHaveBeenCalledTimes(2);
+    expect(result.files).toHaveLength(1);
+    expect(result.usage).toEqual({ videoCount: 1, videoSeconds: 4 });
+    expect((await readFile(join(tmp, "clip-0.mp4"))).toString()).toBe(
+      "fake-mp4",
+    );
+  }, 10000);
+
+  it("generateVideo throws when the operation returns an error", async () => {
+    gemini.setClient(
+      "gemini",
+      fakeClient({
+        models: {
+          generateVideos: vi.fn().mockResolvedValue({
+            done: true,
+            error: { code: 3, message: "bad prompt" },
+          }),
+        },
+        operations: { getVideosOperation: vi.fn() },
+      }),
+    );
+    await expect(
+      gemini.generateVideo({
+        model: "veo-3.1-fast-generate-preview",
+        prompt: "x",
+        outputDir: tmp,
+        filenameFn: (_m, i) => `c-${i}.mp4`,
+        pollIntervalMs: 1,
+      }),
+    ).rejects.toThrow(/bad prompt/);
+  });
 });

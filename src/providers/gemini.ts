@@ -8,12 +8,15 @@ import {
 } from "@google/genai";
 import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
 import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
+import { pollUntil } from "../lib/poll.js";
 import type {
   AnalyzeMediaOptions,
   GenerateImageOptions,
   GenerateImageResult,
   GenerateResult,
   GenerateTextOptions,
+  GenerateVideoOptions,
+  GenerateVideoResult,
 } from "./types.js";
 
 // Both Google providers use the same @google/genai SDK; only client
@@ -273,6 +276,90 @@ export async function generateImage(
     files,
     text: texts.length > 0 ? texts.join("\n") : undefined,
     usage,
+  };
+}
+
+const VIDEO_GEN_TIMEOUT_MS = 10 * 60_000;
+const VIDEO_POLL_INTERVAL_MS = 10_000;
+
+// Veo video generation is a long-running operation: submit → poll until done →
+// download. Blocks the single tool call to completion (like the Files API path)
+// and returns file paths — the same ergonomics as generateImage.
+export async function generateVideo(
+  opts: Backended<GenerateVideoOptions> & { pollIntervalMs?: number },
+): Promise<GenerateVideoResult> {
+  const client = getClient(opts.backend);
+  const first = opts.inputImages?.[0];
+  const image = first
+    ? { imageBytes: first.data, mimeType: first.mimeType }
+    : undefined;
+
+  let operation = await withRetry(() =>
+    client.models.generateVideos({
+      model: opts.model,
+      prompt: opts.prompt,
+      image,
+      config: {
+        numberOfVideos: opts.n,
+        durationSeconds: opts.durationSec,
+        aspectRatio: opts.aspectRatio,
+        resolution: opts.resolution,
+        negativePrompt: opts.negativePrompt,
+        generateAudio: opts.generateAudio,
+      },
+    }),
+  );
+
+  operation = await pollUntil(
+    operation,
+    (op) => client.operations.getVideosOperation({ operation: op }),
+    (op) => op.done === true,
+    {
+      intervalMs: opts.pollIntervalMs ?? VIDEO_POLL_INTERVAL_MS,
+      timeoutMs: opts.processingTimeoutMs ?? VIDEO_GEN_TIMEOUT_MS,
+      label: `Video generation (${opts.model})`,
+    },
+  );
+
+  if (operation.error) {
+    throw new Error(
+      `Video generation failed: ${JSON.stringify(operation.error)}`,
+    );
+  }
+
+  const generated = operation.response?.generatedVideos ?? [];
+  const files: GenerateVideoResult["files"] = [];
+  for (const [i, gv] of generated.entries()) {
+    const video = gv.video;
+    if (!video) continue;
+    const mimeType = video.mimeType ?? "video/mp4";
+    const filePath = join(opts.outputDir, opts.filenameFn(mimeType, i));
+    if (video.videoBytes) {
+      await writeFile(filePath, Buffer.from(video.videoBytes, "base64"));
+    } else if (video.uri) {
+      // The result is a short-lived download URL; the SDK adds auth.
+      await client.files.download({ file: video, downloadPath: filePath });
+    } else {
+      continue;
+    }
+    const bytes = (await stat(filePath)).size;
+    files.push({
+      path: filePath,
+      mimeType,
+      bytes,
+      durationSec: opts.durationSec,
+    });
+  }
+
+  return {
+    model: opts.model,
+    status: "complete",
+    files,
+    usage: {
+      videoCount: files.length,
+      videoSeconds:
+        opts.durationSec != null ? opts.durationSec * files.length : undefined,
+    },
   };
 }
 
