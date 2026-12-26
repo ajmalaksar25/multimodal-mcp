@@ -1,5 +1,5 @@
 import { createCipheriv, randomBytes, scryptSync } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readdirSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,5 +84,28 @@ describe("credentials store", () => {
       Buffer.concat([salt, iv, cipher.getAuthTag(), data]),
     );
     expect(loadStoredCredentials()).toEqual({ GEMINI_API_KEY: "old-key" });
+  });
+
+  it("saves again after the local key file was damaged", () => {
+    saveCredentials({ GEMINI_API_KEY: "abc" });
+    writeFileSync(join(home, "key"), "");
+    expect(() => loadStoredCredentials()).toThrow(/login/);
+    saveCredentials({ GEMINI_API_KEY: "abc" });
+    expect(loadStoredCredentials()).toEqual({ GEMINI_API_KEY: "abc" });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "narrows the mode of an existing store",
+    () => {
+      writeFileSync(credentialsPath(), "", { mode: 0o644 });
+      saveCredentials({ GEMINI_API_KEY: "abc" });
+      expect(statSync(credentialsPath()).mode & 0o777).toBe(0o600);
+      expect(statSync(join(home, "key")).mode & 0o777).toBe(0o600);
+    },
+  );
+
+  it("leaves no temporary files behind", () => {
+    saveCredentials({ GEMINI_API_KEY: "abc" });
+    expect(readdirSync(home).sort()).toEqual(["credentials.enc", "key"]);
   });
 });
