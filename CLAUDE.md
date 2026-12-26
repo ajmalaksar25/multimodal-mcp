@@ -18,5 +18,5 @@ MCP server **and** CLI exposing Google Gemini/Vertex (and soon **OpenRouter** + 
 ## Workflow
 
 - `pnpm run build` (tsc) · `pnpm test` (vitest) · `pnpm run lint` (Biome). All must pass before commit; CI runs them.
-- Release: owner has **passkey-only npm 2FA** (no TOTP) → publish with the `NPM_TOKEN` in the gitignored `.env`: `npm publish "--//registry.npmjs.org/:_authToken=$NPM_TOKEN"`. Version via `npm version patch`. Bump/commit/push/publish **only when asked**.
+- Release: merge a version bump (`npm version patch --no-git-tag-version`), then push its `v*` tag; `.github/workflows/publish.yml` publishes to npm with no token. Bump/commit/push/publish **only when asked**.
 - Confirm before any commit, push, or publish.
