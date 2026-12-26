@@ -21,7 +21,7 @@ function fakeClient(overrides: Record<string, unknown> = {}) {
       ...(files as object),
     },
     ...rest,
-  } as unknown as ReturnType<typeof gemini.getClient>;
+  } as unknown as Awaited<ReturnType<typeof gemini.getClient>>;
 }
 
 describe("gemini provider", () => {

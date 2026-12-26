@@ -33,7 +33,7 @@ beforeEach(async () => {
   const client = {
     models: { generateContent: generate },
     files,
-  } as unknown as ReturnType<typeof gemini.getClient>;
+  } as unknown as Awaited<ReturnType<typeof gemini.getClient>>;
   gemini.setClient("gemini", client);
   gemini.setClient("vertex", client);
 });

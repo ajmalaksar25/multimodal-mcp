@@ -78,7 +78,7 @@ describe("price table", () => {
 function respond(response: object) {
   gemini.setClient("gemini", {
     models: { generateContent: async () => response },
-  } as unknown as ReturnType<typeof gemini.getClient>);
+  } as unknown as Awaited<ReturnType<typeof gemini.getClient>>);
 }
 
 const answer = {

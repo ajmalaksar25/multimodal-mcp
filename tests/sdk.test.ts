@@ -4,11 +4,22 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { saveCredentials } from "../src/lib/credentials.js";
 
 // The real @google/genai client against a local stand-in for the Gemini API.
 describe("with the real SDK", () => {
+  // Loading the SDK can take seconds on a busy machine; keep it out of a test's own limit.
+  beforeAll(() => import("@google/genai"), 30_000);
+
   let home: string;
   let server: Server;
   let requests: Array<{ method?: string; url?: string; key: unknown }>;
@@ -81,7 +92,7 @@ describe("with the real SDK", () => {
   it("keeps the gemini backend on AI Studio when the SDK's Vertex switch is set", async () => {
     vi.stubEnv("GOOGLE_GENAI_USE_VERTEXAI", "true");
     const { getClient } = await import("../src/providers/gemini.js");
-    expect(getClient("gemini").vertexai).toBe(false);
+    expect((await getClient("gemini")).vertexai).toBe(false);
   });
 
   it("a blank key variable doesn't hide the stored key, and a login after start-up counts", async () => {
