@@ -57,7 +57,7 @@ describe("generate_text tool", () => {
           candidates: [{ finishReason: "MAX_TOKENS" }],
         }),
       },
-    } as unknown as ReturnType<typeof gemini.getClient>);
+    } as unknown as Awaited<ReturnType<typeof gemini.getClient>>);
     spy.mockRestore();
     try {
       const result = await handleGenerateText({ prompt: "hi" });

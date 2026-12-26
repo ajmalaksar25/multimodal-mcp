@@ -1,11 +1,7 @@
 import { openAsBlob } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  type GenerateContentResponse,
-  GoogleGenAI,
-  type Part,
-} from "@google/genai";
+import type { GenerateContentResponse, GoogleGenAI, Part } from "@google/genai";
 import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
 import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
 import { INLINE_IMAGE_THRESHOLD_BYTES } from "../lib/image.js";
@@ -25,7 +21,10 @@ export function defaultBackend(): Backend {
 
 const _clients: Partial<Record<Backend, GoogleGenAI>> = {};
 
-function buildClient(backend: Backend): GoogleGenAI {
+// The SDK is loaded on first use: every agent session keeps a copy of this
+// server, and most never call a model.
+async function buildClient(backend: Backend): Promise<GoogleGenAI> {
+  const { GoogleGenAI } = await import("@google/genai");
   if (backend === "vertex") {
     const { project, location } = requireVertexConfig();
     return new GoogleGenAI({ vertexai: true, project, location });
@@ -35,10 +34,12 @@ function buildClient(backend: Backend): GoogleGenAI {
   return new GoogleGenAI({ vertexai: false, apiKey: requireGeminiKey() });
 }
 
-export function getClient(backend: Backend = defaultBackend()): GoogleGenAI {
+export async function getClient(
+  backend: Backend = defaultBackend(),
+): Promise<GoogleGenAI> {
   const existing = _clients[backend];
   if (existing) return existing;
-  const client = buildClient(backend);
+  const client = await buildClient(backend);
   _clients[backend] = client;
   return client;
 }
@@ -47,7 +48,7 @@ export function getClient(backend: Backend = defaultBackend()): GoogleGenAI {
 // are missing or rejected — used by `setup`/`login`/`doctor` to verify access
 // without spending tokens.
 export async function validateBackend(backend?: Backend): Promise<void> {
-  const client = getClient(backend);
+  const client = await getClient(backend);
   await client.models.list({ config: { pageSize: 1 } });
 }
 
@@ -121,7 +122,7 @@ async function withRetry<T>(fn: () => Promise<T>, retries = 3): Promise<T> {
 export async function generateText(
   opts: GenerateTextOptions,
 ): Promise<GenerateResult> {
-  const client = getClient(opts.backend);
+  const client = await getClient(opts.backend);
   const response = await withRetry(() =>
     client.models.generateContent({
       model: opts.model,
@@ -193,7 +194,7 @@ async function uploadFile(
 async function generateContentWithMedia(
   opts: AnalyzeMediaOptions,
 ): Promise<GenerateResult> {
-  const client = getClient(opts.backend);
+  const client = await getClient(opts.backend);
   const timeoutMs = opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
   const threshold = opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES;
   const uploads: string[] = [];
@@ -293,7 +294,7 @@ export interface GenerateImageResult {
 export async function generateImage(
   opts: GenerateImageOptions,
 ): Promise<GenerateImageResult> {
-  const client = getClient(opts.backend);
+  const client = await getClient(opts.backend);
 
   // With reference images, send them as inline parts before the prompt
   // (image-to-image / editing / composition); otherwise a plain text prompt.
