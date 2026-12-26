@@ -10,7 +10,7 @@ Coding agents are great at text but often can't *see* a screenshot, read a desig
 
 ## Install
 
-From npm (once published):
+From npm:
 
 ```bash
 npm install -g @ajmalaksar/multimodal-mcp   # or: pnpm add -g
@@ -62,23 +62,38 @@ cp .env.example .env.local   # then fill in GEMINI_API_KEY (gemini) or GCP_PROJE
 
 > **Trust boundary:** the analyze tools read, and `generate_image` writes to, any path the server's OS user can access — `output_dir` and `input_images` are **not** sandboxed. Run the server as a user with appropriately scoped permissions and treat tool arguments from untrusted callers accordingly.
 
-## Use from Claude Code
+## Use from an MCP client
 
-Add to your MCP config (`~/.claude/mcp.json` or a project `.mcp.json`):
+These use the credentials saved by `setup` or `login`. To pass a key instead, add `--env GEMINI_API_KEY=...` before the `--`, or an `env` block in JSON. If you used a passphrase, pass `MULTIMODAL_MCP_PASSPHRASE` the same way. Restart the client after changing a saved key.
+
+**Claude Code**, for all your projects:
+
+```bash
+claude mcp add --scope user multimodal -- npx -y @ajmalaksar/multimodal-mcp serve
+```
+
+For one project, use `--scope project`, which writes the project's `.mcp.json`.
+
+**Codex** (saved in `~/.codex/config.toml`):
+
+```bash
+codex mcp add multimodal -- npx -y @ajmalaksar/multimodal-mcp serve
+```
+
+**Apps that take `mcpServers` JSON**, such as Claude Desktop (`claude_desktop_config.json`) or a project `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
     "multimodal": {
-      "command": "multimodal-mcp",
-      "args": ["serve"],
-      "env": { "GEMINI_API_KEY": "..." }
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/@ajmalaksar/multimodal-mcp/dist/cli.js", "serve"]
     }
   }
 }
 ```
 
-From a source checkout, use `"command": "node"`, `"args": ["/path/to/multimodal-mcp/dist/server.js"]`. If you ran `multimodal-mcp login`, drop the `env` block (set `MULTIMODAL_MCP_PASSPHRASE` there instead if you used a passphrase).
+An app started from the Dock or the Start menu may not have your shell's `PATH`, so give it absolute paths. After `npm install -g @ajmalaksar/multimodal-mcp`, `command -v node` (Windows: `where node`) prints the first one, and `npm root -g` prints the folder that holds `@ajmalaksar`. In JSON, write Windows paths with `\\` or `/`. From a source checkout, point at its `dist/cli.js`.
 
 ## CLI
 
@@ -90,7 +105,7 @@ multimodal-mcp text "explain this error" [--model m] [--backend gemini|vertex]
 multimodal-mcp analyze ./screenshot.png [--prompt "what's broken?"] [--backend …]
 multimodal-mcp generate "a red bicycle, studio lighting" --out ./assets --aspect 16:9
 multimodal-mcp generate "make the sky purple" --ref ./photo.png            # image-to-image
-multimodal-mcp generate "logo, transparent bg" --model nano-banana-pro-preview --confirm-paid
+multimodal-mcp generate "logo, transparent bg" --model gemini-3-pro-image --confirm-paid
 multimodal-mcp stats [--since 2026-06-01] [--until 2026-06-30] [--by-day] [--json]
 multimodal-mcp dashboard --open                            # live usage web UI on localhost
 multimodal-mcp serve            # run the MCP server over stdio
@@ -105,7 +120,7 @@ multimodal-mcp login | logout   # manage stored credentials
 |---|---|
 | `list_models` | List models in the registry, filterable by `capability`, `provider`, `include_paid`. |
 | `generate_text` | Generate text from a Gemini model. Defaults to a cheap text-capable model; accepts `model`, `system`, `temperature`, `max_output_tokens`, `backend`. |
-| `analyze_audio` | Transcribe or analyze a local audio file (mp3, ogg, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline; larger upload via the Gemini Files API and are polled until `ACTIVE`. Override the default transcription prompt as needed. |
+| `analyze_audio` | Transcribe or analyze a local audio file (mp3, ogg, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline; larger ones go through the Gemini Files API, which Vertex AI doesn't have, and are deleted from it after the answer. Override the default transcription prompt as needed. |
 | `analyze_image` | Describe or analyze a local image (jpg, png, webp, gif, heic, heif). Default prompt is a thorough description; override for OCR, design critique, screenshot debugging, chart reading, etc. |
 | `analyze_video` | Describe or analyze a local video (mp4, mov, webm, mpeg, avi, wmv, flv, 3gp), with a 15-min processing-poll timeout. Default prompt is a scene-by-scene description with `[MM:SS]` timestamps + summary. |
 | `generate_image` | Generate or edit images (Nano Banana family). Text-to-image by default; pass `input_images` for image-to-image editing/composition, plus optional `aspect_ratio` / `image_size` (best on the Pro models). Cheap default `gemini-2.5-flash-image`; paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
@@ -124,7 +139,7 @@ The same Gemini model ids work on both; choose `vertex` to bill and quota throug
 
 ## Usage analytics
 
-Every model-invoking call appends one JSON line to `~/.multimodal-mcp/usage.jsonl` — timestamp, tool, model, backend, token counts, and an estimated cost (at paid-tier rates; absent for models with no published price). No prompt text, file paths, or credentials are ever recorded. View it with `multimodal-mcp stats` (or the `get_usage_stats` tool):
+Every model-invoking call appends one JSON line to `~/.multimodal-mcp/usage.jsonl` — timestamp, tool, model, backend, token counts (thinking tokens count as output), and an estimated cost (at paid-tier rates; absent for models with no published price). No prompt text, file paths, or credentials are ever recorded. View it with `multimodal-mcp stats` (or the `get_usage_stats` tool):
 
 ```bash
 multimodal-mcp stats                          # totals + per-model / per-tool / per-backend
@@ -171,7 +186,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | M5 | OpenRouter as a provider | |
 | M6− | Usage logging + `stats` CLI / `get_usage_stats` tool + budget guard + web `dashboard` | ✓ |
 | M6 | Ink TUI (`config`, `models`, `jobs`, `usage`) | |
-| M7 | Public release (npm) | |
+| M7 | Public release (npm) | ✓ |
 
 ## Development
 
