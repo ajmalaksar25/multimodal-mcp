@@ -11,7 +11,7 @@ describe("analyze_image tool", () => {
   const cleanup: string[] = [];
 
   beforeEach(() => {
-    spy = vi.spyOn(gemini, "analyzeImage").mockResolvedValue({
+    spy = vi.spyOn(gemini, "analyzeMedia").mockResolvedValue({
       text: "described: a fake image",
       model: "gemini-2.5-flash",
       usage: { promptTokens: 50, completionTokens: 8 },

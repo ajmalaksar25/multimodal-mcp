@@ -43,6 +43,9 @@ export function extensionFromMime(mimeType: string): string {
     "image/jpeg": ".jpg",
     "image/webp": ".webp",
     "image/gif": ".gif",
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
+    "video/quicktime": ".mov",
   };
   return map[mimeType] ?? ".bin";
 }

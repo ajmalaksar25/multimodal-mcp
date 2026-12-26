@@ -2,12 +2,22 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emit } from "../src/cli.js";
-import { estimateCost, findModel, listModels } from "../src/models/registry.js";
+import {
+  estimateCost as estimate,
+  listModels,
+  type UsageCounts,
+} from "../src/models/registry.js";
 import * as gemini from "../src/providers/gemini.js";
+import { GoogleProvider } from "../src/providers/google.js";
 import { createServer } from "../src/server.js";
 import { handleGenerateText } from "../src/tools/generateText.js";
 
 const M = 1_000_000;
+
+const findModel = (id: string) =>
+  new GoogleProvider("gemini", "gemini").knownModel(id);
+const estimateCost = (id: string, usage: UsageCounts, location?: string) =>
+  estimate(findModel(id), usage, location);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -16,16 +26,17 @@ afterEach(() => {
 });
 
 describe("price table", () => {
-  it("uses the introductory price until 2027 and the full one after", () => {
+  it("uses the introductory price until 2027 and the full one after", async () => {
     const usage = { promptTokens: M, completionTokens: M };
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-31T23:00:00Z"));
     expect(estimateCost("gemini-3.8-flash", usage)).toBe(4.5);
-    expect(findModel("gemini-3.8-flash")?.pricePer1MInput).toBe(0.75);
+    expect(findModel("gemini-3.8-flash")?.price?.per1MInput).toBe(0.75);
     vi.setSystemTime(new Date("2027-01-01T00:00:00Z"));
     expect(estimateCost("gemini-3.8-flash", usage)).toBe(9);
     expect(
-      listModels().find((m) => m.id === "gemini-3.8-flash")?.pricePer1MInput,
+      (await listModels()).find((m) => m.id === "gemini-3.8-flash")?.price
+        ?.per1MInput,
     ).toBe(1.5);
   });
 
@@ -91,6 +102,18 @@ const answer = {
     candidatesTokensDetails: [{ modality: "TEXT", tokenCount: 80 }],
   },
 };
+
+it("prices an image by its flat rate when the input has no price of its own", () => {
+  const model = {
+    id: "gpt-image-1",
+    provider: "openai",
+    displayName: "GPT Image 1",
+    capabilities: [],
+    price: { perImage: 0.04, source: "overlay" as const },
+  };
+  const usage = { promptTokens: 10, completionTokens: 200, imageCount: 2 };
+  expect(estimate(model, usage)).toBe(0.08);
+});
 
 describe("what a call reports", () => {
   it("returns the cost and token counts, leaving the answer as it was", async () => {

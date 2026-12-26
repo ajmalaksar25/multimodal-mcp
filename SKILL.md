@@ -28,18 +28,20 @@ that you can't do directly.
   to edit/compose from references (image-to-image). Set `aspect_ratio` / `image_size`
   for layout/resolution.
 - **Cheap text / second opinion** → `generate_text`.
-- **Discover models/capabilities** → `list_models`.
+- **Choose another model than the default** → `list_models` with `capability` or
+  `query`. Not needed otherwise: every tool picks a suitable model by itself.
 
 ## Tools
 
 | Tool | Key args | Returns |
 |---|---|---|
-| `list_models` | `capability?`, `provider?`, `include_paid?` | model list |
+| `list_models` | `capability?`, `query?`, `provider?`, `include_paid?`, `refresh?` | overview, or matching models with prices |
 | `generate_text` | `prompt`, `model?`, `system?`, `backend?` | text |
 | `analyze_image` | `image` (abs path, URL, or array), `prompt?`, `model?`, `backend?` | description text |
 | `analyze_audio` | `audio` (abs path, URL, or array), `prompt?`, `backend?` | transcript text |
 | `analyze_video` | `video` (abs path, URL, YouTube link, or array), `prompt?`, `backend?` | description text |
 | `generate_image` | `prompt`, `input_images?` (paths), `aspect_ratio?`, `image_size?`, `model?`, `output_dir?`, `confirm_paid?`, `backend?` | saved file paths |
+| `generate_video` | `prompt`, `confirm_paid` (required), `input_images?`, `duration_sec?`, `aspect_ratio?`, `resolution?`, `model?`, `output_dir?` | saved file paths (takes minutes) |
 | `get_usage_stats` | `since?`, `until?` (ISO dates) | usage summary (calls, tokens, est. cost by model/tool/backend) |
 
 ## Conventions & gotchas
@@ -53,15 +55,16 @@ that you can't do directly.
 - **`generate_image` returns file paths, not pixels.** Read the returned path to view
   or use the image; it is saved under `~/.multimodal-mcp/images/` unless `output_dir`
   is given.
-- **Paid models are gated.** `gemini-3.1-flash-lite-image` is the cheap default. The Pro
-  models (`nano-banana-pro-preview`, `gemini-3-pro-image`) — and any model id
-  not in the registry — require `confirm_paid: true`.
+- **Paid models are gated.** The default image model is cheap. Models that `list_models`
+  marks `confirm_paid`, every video model, and any id not in the lists require
+  `confirm_paid: true`.
 - **Image-to-image / editing**: put the source image path(s) in `input_images` and
   describe the edit in `prompt`.
 - **Aspect ratio / resolution** (`aspect_ratio`, `image_size`) are best honored by the
   Pro image models.
 - **Backends**: default is `gemini` (AI Studio). Pass `backend: "vertex"` to route a
-  call through Vertex AI (needs Google Cloud project + ADC).
+  call through Vertex AI (needs Google Cloud project + ADC). `provider` is the same
+  setting and also takes `openai`.
 
 ## Examples
 

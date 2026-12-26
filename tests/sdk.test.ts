@@ -65,11 +65,11 @@ describe("with the real SDK", () => {
   });
 
   it("uploads a file whose name isn't Latin-1, then deletes the upload", async () => {
-    const { analyzeVideo } = await import("../src/providers/gemini.js");
+    const { analyzeMedia } = await import("../src/providers/gemini.js");
     // macOS puts U+202F before AM/PM in the names of its own recordings.
     const filePath = join(home, "Recording at 3.04.05\u202fPM.mov");
     writeFileSync(filePath, "video");
-    const result = await analyzeVideo({
+    const result = await analyzeMedia({
       model: "m",
       filePath,
       mimeType: "video/quicktime",

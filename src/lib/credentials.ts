@@ -27,6 +27,7 @@ export interface Credentials {
   GEMINI_API_KEY?: string;
   GCP_PROJECT_ID?: string;
   GCP_LOCATION?: string;
+  OPENAI_API_KEY?: string;
 }
 
 export function configDir(): string {

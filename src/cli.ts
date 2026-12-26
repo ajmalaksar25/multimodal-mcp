@@ -26,9 +26,9 @@ import {
 import { detectVideoMimeType } from "./lib/video.js";
 import {
   type Capability,
-  findModel,
-  type Provider,
+  listModels,
   priceLabel,
+  qualifiedId,
 } from "./models/registry.js";
 import {
   type Backend,
@@ -41,7 +41,7 @@ import { handleAnalyzeImage } from "./tools/analyzeImage.js";
 import { handleAnalyzeVideo } from "./tools/analyzeVideo.js";
 import { handleGenerateImage } from "./tools/generateImage.js";
 import { handleGenerateText } from "./tools/generateText.js";
-import { handleListModels } from "./tools/listModels.js";
+import { handleGenerateVideo } from "./tools/generateVideo.js";
 
 const HELP = `multimodal-mcp — Google multimodal models for agents and the terminal
 
@@ -54,8 +54,8 @@ Commands:
   serve                          Run the MCP server over stdio (for Claude Code, etc.)
   login                          Store credentials, encrypted, under ~/.multimodal-mcp
   logout                         Delete the stored credentials
-  models [--capability c] [--provider p] [--include-paid] [--json]
-                                 List models in the registry
+  models [--capability c] [--provider p] [--include-paid] [--refresh] [--json]
+                                 List the models on offer (--refresh asks the providers now)
   text <prompt> [--model m] [--backend b]
                                  Generate text
   analyze <file|url>... [--prompt p] [--model m] [--backend b]
@@ -64,13 +64,17 @@ Commands:
   generate <prompt> [--out dir] [--model m] [--backend b] [--ref path]...
            [--aspect 16:9] [--size 2K] [--confirm-paid]
                                  Generate or edit an image (repeat --ref for image-to-image)
+  video <prompt> [--out dir] [--model m] [--ref path] [--duration 8]
+           [--aspect 16:9] [--resolution 720p] [--audio] [--confirm-paid]
+                                 Generate a video (long-running, paid — needs --confirm-paid)
   stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--by-day] [--json]
                                  Show local usage: calls, tokens, and estimated cost
   dashboard [--port 7777] [--open]
                                  Serve the usage dashboard (local web UI) until Ctrl+C
 
-Backends: gemini (default; GEMINI_API_KEY) or vertex (GCP_PROJECT_ID + ADC).
-Set MULTIMODAL_GOOGLE_BACKEND to change the default for every command.
+Providers: gemini (GEMINI_API_KEY), vertex (GCP_PROJECT_ID + ADC), openai (OPENAI_API_KEY).
+Pass --provider <id> (or a provider-qualified model, e.g. openai:<model id>) to route.
+Set MULTIMODAL_GOOGLE_BACKEND (gemini|vertex) or MULTIMODAL_DEFAULT_PROVIDER to change the default.
 Usage is logged locally to ~/.multimodal-mcp/usage.jsonl (set MULTIMODAL_MCP_NO_USAGE_LOG=1 to disable).
 Set DAILY_BUDGET_USD to refuse model calls once today's estimated spend reaches it.
 `;
@@ -90,10 +94,6 @@ function fail(message: string): never {
   console.error(message);
   process.exitCode = 1;
   throw new CliExit(message);
-}
-
-function textOf(result: CliResult): string {
-  return result.content?.[0]?.text ?? "";
 }
 
 // The answer goes to stdout; what the call cost goes to stderr, so piping the
@@ -276,36 +276,25 @@ export function makePrompter(
 type Values = ReturnType<typeof parse>["values"];
 
 export async function cmdModels(values: Values): Promise<void> {
-  const result = (await handleListModels({
+  const models = await listModels({
     capability: values.capability as Capability | undefined,
-    provider: values.provider as Provider | undefined,
-    include_paid: values["include-paid"] ? true : undefined,
-  })) as CliResult;
-  if (result.isError) fail(textOf(result));
+    provider: values.provider,
+    includePaid: values["include-paid"] ? true : undefined,
+    refresh: values.refresh,
+  });
   if (values.json) {
-    console.log(textOf(result));
+    const rows = models.map((m) => ({ ...m, qualifiedId: qualifiedId(m) }));
+    console.log(JSON.stringify({ models: rows, count: rows.length }, null, 2));
     return;
   }
-  const sc = result.structuredContent as
-    | {
-        models: Array<{
-          id: string;
-          provider: string;
-          costTier: string;
-          capabilities: string[];
-        }>;
-        count: number;
-      }
-    | undefined;
-  if (!sc) return;
-  for (const m of sc.models) {
-    const entry = findModel(m.id);
-    const price = entry && priceLabel(entry);
+  for (const m of models) {
+    const tier = m.costTier ? `, ${m.costTier}` : "";
+    const price = priceLabel(m);
     console.log(
-      `${m.id}  [${m.provider}, ${m.costTier}]  ${m.capabilities.join(", ")}${price ? `  ~${price}` : ""}`,
+      `${qualifiedId(m)}  [${m.provider}${tier}]  ${m.capabilities.join(", ")}${price ? `  ~${price}` : ""}`,
     );
   }
-  console.log(`\n${sc.count} models`);
+  console.log(`\n${models.length} models`);
 }
 
 async function cmdText(prompt: string, values: Values): Promise<void> {
@@ -315,6 +304,7 @@ async function cmdText(prompt: string, values: Values): Promise<void> {
     (await handleGenerateText({
       prompt,
       model: values.model,
+      provider: values.provider,
       backend: asBackend(values.backend),
     })) as CliResult,
   );
@@ -335,6 +325,7 @@ export async function cmdAnalyze(
   const common = {
     prompt: values.prompt,
     model: values.model,
+    provider: values.provider,
     backend: asBackend(values.backend),
   };
   let result: CliResult;
@@ -367,11 +358,36 @@ async function cmdGenerate(prompt: string, values: Values): Promise<void> {
   const result = (await handleGenerateImage({
     prompt,
     model: values.model,
+    provider: values.provider,
     backend: asBackend(values.backend),
     output_dir: values.out,
     input_images: values.ref,
     aspect_ratio: values.aspect,
     image_size: values.size,
+    confirm_paid: values["confirm-paid"] ? true : undefined,
+  })) as CliResult;
+  emit(result);
+}
+
+async function cmdVideo(prompt: string, values: Values): Promise<void> {
+  if (!prompt)
+    fail("Usage: multimodal-mcp video <prompt> [--ref path] [options]");
+  const duration = values.duration ? Number(values.duration) : undefined;
+  if (duration !== undefined && !Number.isFinite(duration)) {
+    fail(`Invalid --duration: ${values.duration}`);
+  }
+  const result = (await handleGenerateVideo({
+    prompt,
+    model: values.model,
+    provider: values.provider,
+    backend: asBackend(values.backend),
+    output_dir: values.out,
+    input_images: values.ref,
+    duration_sec: duration,
+    aspect_ratio: values.aspect,
+    resolution: values.resolution,
+    negative_prompt: values.negative,
+    generate_audio: values.audio ? true : undefined,
     confirm_paid: values["confirm-paid"] ? true : undefined,
   })) as CliResult;
   emit(result);
@@ -482,12 +498,18 @@ async function cmdDoctor(values: Values): Promise<void> {
     : stored.GEMINI_API_KEY
       ? "stored"
       : "none";
+  const openaiSrc = process.env.OPENAI_API_KEY
+    ? "env"
+    : stored.OPENAI_API_KEY
+      ? "stored"
+      : "none";
   const project = process.env.GCP_PROJECT_ID || stored.GCP_PROJECT_ID;
   const budget = dailyBudgetUsd();
   console.log("multimodal-mcp doctor");
   console.log(`  config dir:      ${configDir()}`);
   console.log(`  default backend: ${defaultBackend()}`);
   console.log(`  gemini key:      ${geminiSrc}`);
+  console.log(`  openai key:      ${openaiSrc}`);
   console.log(`  vertex project:  ${project ?? "none"}`);
   console.log(`  usage logging:   ${loggingDisabled() ? "off" : "on"}`);
   console.log(`  daily budget:    ${budget != null ? `$${budget}` : "none"}`);
@@ -505,10 +527,15 @@ function parse() {
       ref: { type: "string", multiple: true },
       aspect: { type: "string" },
       size: { type: "string" },
+      duration: { type: "string" },
+      resolution: { type: "string" },
+      negative: { type: "string" },
+      audio: { type: "boolean" },
       "confirm-paid": { type: "boolean" },
       capability: { type: "string" },
       provider: { type: "string" },
       "include-paid": { type: "boolean" },
+      refresh: { type: "boolean" },
       since: { type: "string" },
       until: { type: "string" },
       "by-day": { type: "boolean" },
@@ -558,6 +585,9 @@ async function main(): Promise<void> {
       break;
     case "generate":
       await cmdGenerate(rest.join(" ") || (values.prompt ?? ""), values);
+      break;
+    case "video":
+      await cmdVideo(rest.join(" ") || (values.prompt ?? ""), values);
       break;
     case "stats":
       await cmdStats(values);

@@ -1,18 +1,30 @@
 import { openAsBlob } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { GenerateContentResponse, GoogleGenAI, Part } from "@google/genai";
+import type {
+  GenerateContentResponse,
+  GoogleGenAI,
+  Model,
+  Part,
+} from "@google/genai";
 import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
 import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
-import { INLINE_IMAGE_THRESHOLD_BYTES } from "../lib/image.js";
 import { isUrl } from "../lib/paths.js";
-import {
-  INLINE_VIDEO_THRESHOLD_BYTES,
-  VIDEO_PROCESSING_TIMEOUT_MS,
-} from "../lib/video.js";
+import { pollUntil } from "../lib/poll.js";
+import type {
+  AnalyzeMediaOptions,
+  GenerateImageOptions,
+  GenerateImageResult,
+  GenerateResult,
+  GenerateTextOptions,
+  GenerateVideoOptions,
+  GenerateVideoResult,
+  TokenUsage,
+} from "./types.js";
 
-// Both backends use the same @google/genai SDK; only client construction
-// differs (AI Studio uses an API key, Vertex uses project/location + ADC).
+// Both Google providers use the same @google/genai SDK; only client
+// construction differs (AI Studio uses an API key, Vertex uses project/location
+// + ADC). `Backend` is the internal selector that picks which client to build.
 export type Backend = "gemini" | "vertex";
 
 export function defaultBackend(): Backend {
@@ -52,6 +64,17 @@ export async function validateBackend(backend?: Backend): Promise<void> {
   await client.models.list({ config: { pageSize: 1 } });
 }
 
+// Live model discovery for a backend. Iterates the SDK pager across pages.
+export async function listRawModels(backend?: Backend): Promise<Model[]> {
+  const client = await getClient(backend);
+  const pager = await withRetry(() =>
+    client.models.list({ config: { pageSize: 100 } }),
+  );
+  const models: Model[] = [];
+  for await (const m of pager) models.push(m);
+  return models;
+}
+
 // Test seam: inject a fake client for a backend (or reset with null).
 export function setClient(backend: Backend, client: GoogleGenAI | null): void {
   if (client) {
@@ -59,30 +82,6 @@ export function setClient(backend: Backend, client: GoogleGenAI | null): void {
   } else {
     delete _clients[backend];
   }
-}
-
-export interface GenerateTextOptions {
-  model: string;
-  prompt: string;
-  system?: string;
-  temperature?: number;
-  maxOutputTokens?: number;
-  backend?: Backend;
-}
-
-export interface TokenUsage {
-  promptTokens?: number;
-  completionTokens?: number; // includes thoughtsTokens and imageTokens
-  thoughtsTokens?: number;
-  cachedTokens?: number; // part of promptTokens
-  imageTokens?: number; // generated image output
-}
-
-export interface GenerateResult {
-  text: string;
-  model: string;
-  noTextReason?: string; // why `text` is empty, e.g. MAX_TOKENS or SAFETY
-  usage?: TokenUsage;
 }
 
 const RETRYABLE_CODES = new Set([429, 500, 503]);
@@ -119,8 +118,10 @@ async function withRetry<T>(fn: () => Promise<T>, retries = 3): Promise<T> {
   }
 }
 
+type Backended<T> = T & { backend?: Backend };
+
 export async function generateText(
-  opts: GenerateTextOptions,
+  opts: Backended<GenerateTextOptions>,
 ): Promise<GenerateResult> {
   const client = await getClient(opts.backend);
   const response = await withRetry(() =>
@@ -135,19 +136,6 @@ export async function generateText(
     }),
   );
   return shapeResult(response, opts.model);
-}
-
-export interface AnalyzeMediaOptions {
-  model: string;
-  filePath: string; // a local path or an http(s) URL
-  mimeType: string;
-  more?: Array<{ filePath: string; mimeType: string }>; // further files
-  prompt: string;
-  inlineThresholdBytes?: number;
-  processingTimeoutMs?: number;
-  temperature?: number;
-  maxOutputTokens?: number;
-  backend?: Backend;
 }
 
 const DEFAULT_PROCESSING_TIMEOUT_MS = 5 * 60_000;
@@ -191,8 +179,10 @@ async function uploadFile(
   return { fileData: { fileUri: uploaded.uri, mimeType } };
 }
 
-async function generateContentWithMedia(
-  opts: AnalyzeMediaOptions,
+// One media-understanding entrypoint for image/audio/video; callers pass the
+// per-media inline threshold and processing timeout via opts.
+export async function analyzeMedia(
+  opts: Backended<AnalyzeMediaOptions>,
 ): Promise<GenerateResult> {
   const client = await getClient(opts.backend);
   const timeoutMs = opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
@@ -240,59 +230,8 @@ async function generateContentWithMedia(
   }
 }
 
-export async function analyzeAudio(
-  opts: AnalyzeMediaOptions,
-): Promise<GenerateResult> {
-  return generateContentWithMedia({
-    ...opts,
-    inlineThresholdBytes:
-      opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES,
-  });
-}
-
-export async function analyzeImage(
-  opts: AnalyzeMediaOptions,
-): Promise<GenerateResult> {
-  return generateContentWithMedia({
-    ...opts,
-    inlineThresholdBytes:
-      opts.inlineThresholdBytes ?? INLINE_IMAGE_THRESHOLD_BYTES,
-  });
-}
-
-export async function analyzeVideo(
-  opts: AnalyzeMediaOptions,
-): Promise<GenerateResult> {
-  return generateContentWithMedia({
-    ...opts,
-    inlineThresholdBytes:
-      opts.inlineThresholdBytes ?? INLINE_VIDEO_THRESHOLD_BYTES,
-    processingTimeoutMs:
-      opts.processingTimeoutMs ?? VIDEO_PROCESSING_TIMEOUT_MS,
-  });
-}
-
-export interface GenerateImageOptions {
-  model: string;
-  prompt: string;
-  outputDir: string;
-  filenameFn: (mimeType: string, index: number) => string;
-  temperature?: number;
-  backend?: Backend;
-  inputImages?: Array<{ data: string; mimeType: string }>;
-  aspectRatio?: string;
-  imageSize?: string;
-}
-
-export interface GenerateImageResult {
-  model: string;
-  files: Array<{ path: string; mimeType: string; bytes: number }>;
-  text?: string;
-  usage?: TokenUsage;
-}
-
 export async function generateImage(
-  opts: GenerateImageOptions,
+  opts: Backended<GenerateImageOptions>,
 ): Promise<GenerateImageResult> {
   const client = await getClient(opts.backend);
 
@@ -362,9 +301,7 @@ export async function generateImage(
   };
 }
 
-function shapeUsage(
-  response: GenerateContentResponse,
-): GenerateResult["usage"] {
+function shapeUsage(response: GenerateContentResponse): TokenUsage | undefined {
   const u = response.usageMetadata;
   if (!u) return undefined;
   // Thinking tokens are billed as output but counted separately by the API,
@@ -383,6 +320,199 @@ function shapeUsage(
     cachedTokens: u.cachedContentTokenCount,
     imageTokens: u.candidatesTokensDetails?.find((d) => d.modality === "IMAGE")
       ?.tokenCount,
+  };
+}
+
+const VIDEO_GEN_TIMEOUT_MS = 10 * 60_000;
+const VIDEO_POLL_INTERVAL_MS = 10_000;
+
+type VideoCall = Backended<GenerateVideoOptions> & { pollIntervalMs?: number };
+
+// Blocks the single tool call to completion (like the Files API path) and
+// returns file paths — the same ergonomics as generateImage.
+export function generateVideo(opts: VideoCall): Promise<GenerateVideoResult> {
+  return /omni/.test(opts.model) ? omniVideo(opts) : veoVideo(opts);
+}
+
+// Gemini Omni answers in one call and leaves the clip in the Files API, because
+// an answer can't carry more than 4 MB.
+// https://aistudio.google.com/docs/omni
+async function omniVideo(opts: VideoCall): Promise<GenerateVideoResult> {
+  const unsupported = [
+    opts.negativePrompt && "negative_prompt (say it in the prompt instead)",
+    opts.generateAudio === false && "generate_audio: false (it adds sound)",
+    opts.n != null && opts.n > 1 && "n (call once per clip)",
+  ].filter(Boolean);
+  if (unsupported.length > 0) {
+    throw new Error(`${opts.model} doesn't take ${unsupported.join(", ")}.`);
+  }
+  const client = await getClient(opts.backend);
+  const timeoutMs = opts.processingTimeoutMs ?? VIDEO_GEN_TIMEOUT_MS;
+  // Not retried: a request that failed late may have made, and billed, a clip.
+  const interaction = await client.interactions.create(
+    {
+      model: opts.model,
+      input: opts.inputImages?.length
+        ? [
+            ...opts.inputImages.map((img) => ({
+              type: "image" as const,
+              data: img.data,
+              mime_type: img.mimeType,
+            })),
+            { type: "text" as const, text: opts.prompt },
+          ]
+        : opts.prompt,
+      response_format: {
+        type: "video",
+        delivery: "uri",
+        aspect_ratio: opts.aspectRatio,
+        resolution: opts.resolution?.toLowerCase(),
+        duration: opts.durationSec != null ? `${opts.durationSec}s` : undefined,
+      },
+    },
+    { timeout: timeoutMs, maxRetries: 0 },
+  );
+
+  const video = interaction.output_video;
+  const files: GenerateVideoResult["files"] = [];
+  if (video?.data || video?.uri) {
+    const mimeType = video.mime_type ?? "video/mp4";
+    const path = join(opts.outputDir, opts.filenameFn(mimeType, 0));
+    if (video.data) {
+      await writeFile(path, Buffer.from(video.data, "base64"));
+    } else {
+      await downloadWhenReady(client, video.uri ?? "", path, opts, timeoutMs);
+    }
+    const bytes = (await stat(path)).size;
+    files.push({ path, mimeType, bytes, durationSec: opts.durationSec });
+  }
+
+  const u = interaction.usage;
+  const output = (u?.total_output_tokens ?? 0) + (u?.total_thought_tokens ?? 0);
+  return {
+    model: opts.model,
+    status: "complete",
+    files,
+    text: interaction.output_text || undefined,
+    usage: {
+      promptTokens: u?.total_input_tokens,
+      completionTokens: output || undefined,
+      thoughtsTokens: u?.total_thought_tokens,
+      videoTokens: u?.output_tokens_by_modality?.find(
+        (d) => d.modality === "video",
+      )?.tokens,
+      videoCount: files.length,
+      videoSeconds: opts.durationSec,
+    },
+  };
+}
+
+// The clip is paid for by now, so every failure says where it still is.
+async function downloadWhenReady(
+  client: GoogleGenAI,
+  uri: string,
+  downloadPath: string,
+  opts: VideoCall,
+  timeoutMs: number,
+): Promise<void> {
+  const name = /files\/[A-Za-z0-9_-]+/.exec(uri)?.[0];
+  if (!name) throw new Error(`The clip is at an unexpected address: ${uri}`);
+  try {
+    const get = () => withRetry(() => client.files.get({ name }));
+    const file = await pollUntil(
+      await get(),
+      get,
+      (f) => f.state !== "PROCESSING",
+      {
+        intervalMs: opts.pollIntervalMs ?? 5000,
+        timeoutMs,
+        label: `Video processing (${opts.model})`,
+      },
+    );
+    if (file.state === "FAILED") throw new Error("Google could not process it");
+    await client.files.download({ file: name, downloadPath });
+  } catch (error) {
+    throw new Error(
+      `The clip was made but not downloaded (Google keeps ${name} for 48 hours): ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+}
+
+// Veo is a long-running operation: submit → poll until done → download.
+async function veoVideo(opts: VideoCall): Promise<GenerateVideoResult> {
+  const client = await getClient(opts.backend);
+  const first = opts.inputImages?.[0];
+  const image = first
+    ? { imageBytes: first.data, mimeType: first.mimeType }
+    : undefined;
+
+  let operation = await withRetry(() =>
+    client.models.generateVideos({
+      model: opts.model,
+      prompt: opts.prompt,
+      image,
+      config: {
+        numberOfVideos: opts.n,
+        durationSeconds: opts.durationSec,
+        aspectRatio: opts.aspectRatio,
+        resolution: opts.resolution,
+        negativePrompt: opts.negativePrompt,
+        generateAudio: opts.generateAudio,
+      },
+    }),
+  );
+
+  operation = await pollUntil(
+    operation,
+    (op) => client.operations.getVideosOperation({ operation: op }),
+    (op) => op.done === true,
+    {
+      intervalMs: opts.pollIntervalMs ?? VIDEO_POLL_INTERVAL_MS,
+      timeoutMs: opts.processingTimeoutMs ?? VIDEO_GEN_TIMEOUT_MS,
+      label: `Video generation (${opts.model})`,
+    },
+  );
+
+  if (operation.error) {
+    throw new Error(
+      `Video generation failed: ${JSON.stringify(operation.error)}`,
+    );
+  }
+
+  const generated = operation.response?.generatedVideos ?? [];
+  const files: GenerateVideoResult["files"] = [];
+  for (const [i, gv] of generated.entries()) {
+    const video = gv.video;
+    if (!video) continue;
+    const mimeType = video.mimeType ?? "video/mp4";
+    const filePath = join(opts.outputDir, opts.filenameFn(mimeType, i));
+    if (video.videoBytes) {
+      await writeFile(filePath, Buffer.from(video.videoBytes, "base64"));
+    } else if (video.uri) {
+      // The result is a short-lived download URL; the SDK adds auth.
+      await client.files.download({ file: video, downloadPath: filePath });
+    } else {
+      continue;
+    }
+    const bytes = (await stat(filePath)).size;
+    files.push({
+      path: filePath,
+      mimeType,
+      bytes,
+      durationSec: opts.durationSec,
+    });
+  }
+
+  return {
+    model: opts.model,
+    status: "complete",
+    files,
+    usage: {
+      videoCount: files.length,
+      videoSeconds:
+        opts.durationSec != null ? opts.durationSec * files.length : undefined,
+    },
   };
 }
 

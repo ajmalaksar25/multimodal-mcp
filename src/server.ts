@@ -24,6 +24,10 @@ import {
   handleGenerateText,
 } from "./tools/generateText.js";
 import {
+  generateVideoConfig,
+  handleGenerateVideo,
+} from "./tools/generateVideo.js";
+import {
   getUsageStatsConfig,
   handleGetUsageStats,
 } from "./tools/getUsageStats.js";
@@ -63,6 +67,10 @@ export function createServer(): McpServer {
 
   server.registerTool("generate_image", generateImageConfig, async (args) =>
     handleGenerateImage(args),
+  );
+
+  server.registerTool("generate_video", generateVideoConfig, async (args) =>
+    handleGenerateVideo(args),
   );
 
   server.registerTool("get_usage_stats", getUsageStatsConfig, async (args) =>

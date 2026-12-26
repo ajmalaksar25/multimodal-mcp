@@ -168,7 +168,10 @@ describe("generate_image tool", () => {
         files: [],
         usage: { promptTokens: 1000, completionTokens: 0 },
       });
-      await handleGenerateImage({ prompt: "x" });
+      await handleGenerateImage({
+        prompt: "x",
+        model: "gemini-2.5-flash-image",
+      });
       expect(await readUsage()).toMatchObject([
         { tool: "generate_image", imageCount: 0, costUsd: 0.0003 },
       ]);

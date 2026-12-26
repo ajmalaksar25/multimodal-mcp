@@ -133,7 +133,7 @@ describe("several files in one question", () => {
   it("uploads what no longer fits inline, then deletes every upload", async () => {
     generate.mockRejectedValue(Object.assign(new Error("no"), { status: 400 }));
     await expect(
-      gemini.analyzeImage({
+      gemini.analyzeMedia({
         model: "m",
         filePath: local,
         mimeType: "image/jpeg",

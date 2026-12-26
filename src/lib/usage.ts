@@ -2,7 +2,6 @@ import { createReadStream, existsSync } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
-import type { Backend } from "../providers/gemini.js";
 import { configDir } from "./credentials.js";
 import { dailyBudgetUsd } from "./env.js";
 
@@ -11,10 +10,13 @@ export interface UsageRecord {
   ts: string; // ISO 8601
   tool: string;
   model: string;
-  backend: Backend;
+  // Serving provider id ("gemini" | "vertex" | "openrouter" | …).
+  backend: string;
   promptTokens?: number;
   completionTokens?: number;
   imageCount?: number;
+  videoSeconds?: number;
+  videoCount?: number;
   costUsd?: number; // estimated at paid-tier rates; absent when price is unknown
 }
 
