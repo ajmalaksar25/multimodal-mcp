@@ -1,7 +1,8 @@
-import { rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readUsage } from "../src/lib/usage.js";
 import * as gemini from "../src/providers/gemini.js";
 import { handleGenerateImage } from "../src/tools/generateImage.js";
 
@@ -156,4 +157,42 @@ describe("generate_image tool", () => {
     expect(result.content[0]?.text).toMatch(/not found/i);
     expect(spy).not.toHaveBeenCalled();
   });
+
+  it("logs a call that returned no image, since its input is billed", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mmcp-noimg-"));
+    vi.stubEnv("MULTIMODAL_MCP_HOME", home);
+    vi.stubEnv("MULTIMODAL_MCP_NO_USAGE_LOG", "");
+    try {
+      spy.mockResolvedValueOnce({
+        model: "gemini-2.5-flash-image",
+        files: [],
+        usage: { promptTokens: 1000, completionTokens: 0 },
+      });
+      await handleGenerateImage({ prompt: "x" });
+      expect(await readUsage()).toMatchObject([
+        { tool: "generate_image", imageCount: 0, costUsd: 0.0003 },
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "finds an unwritable output folder before paying for the image",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "mmcp-ro-"));
+      await chmod(dir, 0o500);
+      try {
+        const result = await handleGenerateImage({
+          prompt: "x",
+          output_dir: dir,
+        });
+        expect(result.isError).toBe(true);
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

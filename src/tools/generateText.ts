@@ -88,6 +88,12 @@ export async function handleGenerateText(args: GenerateTextArgs) {
       }),
     });
 
+    if (result.noTextReason) {
+      return errorResult(
+        `Model ${result.model} returned no text (${result.noTextReason}).`,
+      );
+    }
+
     const output = {
       text: result.text,
       model: result.model,

@@ -50,7 +50,7 @@ that you can't do directly.
   or use the image; it is saved under `~/.multimodal-mcp/images/` unless `output_dir`
   is given.
 - **Paid models are gated.** `gemini-2.5-flash-image` is the cheap default. The Pro
-  models (`nano-banana-pro-preview`, `gemini-3-pro-image-preview`) — and any model id
+  models (`nano-banana-pro-preview`, `gemini-3-pro-image`) — and any model id
   not in the registry — require `confirm_paid: true`.
 - **Image-to-image / editing**: put the source image path(s) in `input_images` and
   describe the edit in `prompt`.
@@ -72,7 +72,7 @@ generate_image { "prompt": "minimalist mountain landscape at dawn, vector style"
 generate_image { "prompt": "remove the background, keep only the product", "input_images": ["/abs/path/shoe.png"] }
 
 // High-quality generation with a paid model
-generate_image { "prompt": "app icon, rounded, gradient", "model": "nano-banana-pro-preview", "confirm_paid": true }
+generate_image { "prompt": "app icon, rounded, gradient", "model": "gemini-3-pro-image", "confirm_paid": true }
 ```
 
 ## CLI equivalent

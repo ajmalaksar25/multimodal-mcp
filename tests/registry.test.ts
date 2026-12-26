@@ -32,7 +32,7 @@ describe("model registry", () => {
   });
 
   it("finds a model by id", () => {
-    expect(findModel("gemini-2.5-flash")?.id).toBe("gemini-2.5-flash");
+    expect(findModel("gemini-3.8-flash")?.id).toBe("gemini-3.8-flash");
     expect(findModel("does-not-exist")).toBeUndefined();
   });
 
@@ -46,8 +46,8 @@ describe("model registry", () => {
 
 describe("estimateCost", () => {
   it("prices text/analysis by input + output tokens", () => {
-    // gemini-2.5-flash: $0.30/1M in, $2.50/1M out
-    const cost = estimateCost("gemini-2.5-flash", {
+    // gemini-3.5-flash-lite: $0.30/1M in, $2.50/1M out
+    const cost = estimateCost("gemini-3.5-flash-lite", {
       promptTokens: 1_000_000,
       completionTokens: 1_000_000,
     });
@@ -84,7 +84,7 @@ describe("estimateCost", () => {
 
 describe("priceLabel", () => {
   it("labels token in/out pricing", () => {
-    const m = findModel("gemini-2.5-flash");
+    const m = findModel("gemini-3.5-flash-lite");
     expect(m && priceLabel(m)).toBe("$0.3/1M in, $2.5/1M out");
   });
 
@@ -96,5 +96,32 @@ describe("priceLabel", () => {
   it("returns undefined for an unpriced model", () => {
     const m = findModel("nano-banana-pro-preview");
     expect(m && priceLabel(m)).toBeUndefined();
+  });
+});
+
+describe("current Google models and prices", () => {
+  it("offers no model id that Google has shut down", () => {
+    // https://ai.google.dev/gemini-api/docs/deprecations and the Vertex AI
+    // model-versions page, 2026-12-26.
+    const ids = listModels().map((m) => m.id);
+    expect(ids).not.toContain("gemini-2.5-flash");
+    expect(ids).not.toContain("gemini-2.5-pro");
+    expect(ids).not.toContain("gemini-3-pro-image-preview");
+    expect(defaultModelFor("text")?.id).toBe("gemini-3.5-flash-lite");
+  });
+
+  it("prices a retired id as the model Google serves for it", () => {
+    const usage = { promptTokens: 1_000_000, completionTokens: 1_000_000 };
+    expect(estimateCost("gemini-2.5-pro", usage)).toBe(
+      estimateCost("gemini-3.8-flash", usage),
+    );
+  });
+
+  it("prices 4K images at the 4K rate", () => {
+    const cost = (imageSize?: string) =>
+      estimateCost("gemini-3-pro-image", { imageCount: 1, imageSize });
+    expect(cost("4K")).toBe(0.24);
+    expect(cost("2K")).toBe(0.134);
+    expect(cost()).toBe(0.134);
   });
 });

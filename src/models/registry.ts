@@ -19,19 +19,20 @@ export interface ModelEntry {
   costTier: CostTier;
   contextWindow?: number;
   notes?: string;
-  // USD prices, paid/standard tier, approximate, as of 2026-06
+  // USD prices, paid/standard tier, approximate, as of 2026-12
   // (https://ai.google.dev/gemini-api/docs/pricing). Used only for cost
   // estimation in usage stats; absent prices yield an "unknown" estimate.
   pricePer1MInput?: number;
   pricePer1MOutput?: number;
   pricePerImage?: number;
+  pricePerImage4K?: number;
 }
 
 export const MODELS: ModelEntry[] = [
   {
-    id: "gemini-2.5-flash",
+    id: "gemini-3.5-flash-lite",
     provider: "gemini",
-    displayName: "Gemini 2.5 Flash",
+    displayName: "Gemini 3.5 Flash-Lite",
     capabilities: [
       "text",
       "image_understanding",
@@ -45,9 +46,9 @@ export const MODELS: ModelEntry[] = [
     pricePer1MOutput: 2.5,
   },
   {
-    id: "gemini-2.5-pro",
+    id: "gemini-3.8-flash",
     provider: "gemini",
-    displayName: "Gemini 2.5 Pro",
+    displayName: "Gemini 3.8 Flash",
     capabilities: [
       "text",
       "image_understanding",
@@ -55,11 +56,11 @@ export const MODELS: ModelEntry[] = [
       "audio_understanding",
     ],
     costTier: "paid",
-    contextWindow: 2_000_000,
-    notes: "Higher quality reasoning, longer context.",
-    // Base tier (prompts <=200k tokens); higher above that.
-    pricePer1MInput: 1.25,
-    pricePer1MOutput: 10,
+    contextWindow: 1_000_000,
+    notes: "Higher quality reasoning.",
+    // The rate from 2027-01-01; half of this until then.
+    pricePer1MInput: 1.5,
+    pricePer1MOutput: 7.5,
   },
   {
     id: "gemini-2.5-flash-image",
@@ -83,16 +84,16 @@ export const MODELS: ModelEntry[] = [
     // reported as unknown rather than guessed.
   },
   {
-    id: "gemini-3-pro-image-preview",
+    id: "gemini-3-pro-image",
     provider: "gemini",
-    displayName: "Gemini 3 Pro Image (preview)",
+    displayName: "Gemini 3 Pro Image (Nano Banana Pro)",
     capabilities: ["image_generation"],
     costTier: "paid",
     notes:
-      "Gemini 3 Pro image generation; preview, paid tier. Requires confirm_paid: true.",
+      "Gemini 3 Pro image generation; paid tier. Requires confirm_paid: true.",
     pricePer1MInput: 2,
-    // Per-image price for 1K/2K output; 4K is ~$0.24.
-    pricePerImage: 0.134,
+    pricePerImage: 0.134, // 1K and 2K
+    pricePerImage4K: 0.24,
   },
 ];
 
@@ -117,6 +118,13 @@ export function listModels(filter: ListFilter = {}): ModelEntry[] {
   });
 }
 
+// Retired ids that AI Studio still accepts, but serves with (and bills as) the
+// replacement. Vertex AI rejects them.
+const REPLACED_BY: Record<string, string> = {
+  "gemini-2.5-flash": "gemini-3.5-flash-lite",
+  "gemini-2.5-pro": "gemini-3.8-flash",
+};
+
 export function findModel(id: string): ModelEntry | undefined {
   return MODELS.find((m) => m.id === id);
 }
@@ -137,6 +145,7 @@ export interface UsageCounts {
   promptTokens?: number;
   completionTokens?: number;
   imageCount?: number;
+  imageSize?: string;
 }
 
 // Estimate the USD cost of a call from the model's price entry. Image-gen
@@ -146,7 +155,7 @@ export function estimateCost(
   modelId: string,
   usage: UsageCounts,
 ): number | undefined {
-  const m = findModel(modelId);
+  const m = findModel(REPLACED_BY[modelId] ?? modelId);
   if (!m) return undefined;
   let cost = 0;
   let known = false;
@@ -155,7 +164,10 @@ export function estimateCost(
     known = true;
   }
   if (m.pricePerImage != null && usage.imageCount != null) {
-    cost += usage.imageCount * m.pricePerImage;
+    const perImage =
+      (usage.imageSize === "4K" ? m.pricePerImage4K : undefined) ??
+      m.pricePerImage;
+    cost += usage.imageCount * perImage;
     known = true;
   } else if (m.pricePer1MOutput != null && usage.completionTokens != null) {
     cost += (usage.completionTokens / 1_000_000) * m.pricePer1MOutput;

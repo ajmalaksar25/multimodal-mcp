@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import { detectImageMimeType } from "../lib/image.js";
+import { resolvePath } from "../lib/paths.js";
 import { checkDailyBudget, logUsage } from "../lib/usage.js";
 import {
   type Capability,
@@ -63,7 +63,7 @@ export async function loadInlineImages(
 ): Promise<Array<{ data: string; mimeType: string }>> {
   const images: Array<{ data: string; mimeType: string }> = [];
   for (const p of paths) {
-    const filePath = isAbsolute(p) ? p : resolve(p);
+    const filePath = resolvePath(p);
     if (!existsSync(filePath)) {
       throw new Error(`Reference image not found: ${filePath}`);
     }
@@ -106,7 +106,7 @@ export async function runMediaAnalysis(
   spec: MediaAnalysisSpec,
 ) {
   try {
-    const filePath = isAbsolute(rawPath) ? rawPath : resolve(rawPath);
+    const filePath = resolvePath(rawPath);
     if (!existsSync(filePath)) {
       return errorResult(`${cap(spec.mediaNoun)} file not found: ${filePath}`);
     }
@@ -152,6 +152,12 @@ export async function runMediaAnalysis(
         completionTokens: result.usage?.completionTokens,
       }),
     });
+
+    if (result.noTextReason) {
+      return errorResult(
+        `Model ${result.model} returned no text (${result.noTextReason}).`,
+      );
+    }
 
     return {
       content: [{ type: "text" as const, text: result.text }],
