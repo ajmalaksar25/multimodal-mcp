@@ -94,7 +94,8 @@ export async function startDashboard(
     res.end(PAGE);
   });
 
-  await new Promise<void>((resolve) => {
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject); // e.g. the port is already in use
     server.listen(opts.port ?? 7777, "127.0.0.1", resolve);
   });
   const addr = server.address();

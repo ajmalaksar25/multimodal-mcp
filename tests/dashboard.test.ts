@@ -47,4 +47,14 @@ describe("dashboard server", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it("rejects when the port is taken instead of crashing", async () => {
+    const first = await startDashboard({ port: 0 });
+    try {
+      const { port } = first.address() as AddressInfo;
+      await expect(startDashboard({ port })).rejects.toThrow(/EADDRINUSE/);
+    } finally {
+      await new Promise((resolve) => first.close(resolve));
+    }
+  }, 3000);
 });

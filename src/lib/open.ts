@@ -11,7 +11,9 @@ export function openBrowser(url: string): void {
       : "xdg-open";
   const args = isWin ? ["/c", "start", "", url] : [url];
   try {
-    spawn(cmd, args, { stdio: "ignore", detached: true }).unref();
+    const child = spawn(cmd, args, { stdio: "ignore", detached: true });
+    child.on("error", () => {}); // a missing opener is an event, not a throw
+    child.unref();
   } catch {
     // opening a browser is best-effort
   }
