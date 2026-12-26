@@ -19,7 +19,7 @@ import {
 export const generateImageConfig = {
   title: "Generate Image",
   description:
-    "Generate or edit images via Gemini multimodal output (Nano Banana family). Text-to-image by default; pass input_images for image-to-image editing, reference, or composition. Optionally set aspect_ratio and image_size (best on the Pro image models). Saves PNG/JPEG/WebP to disk and returns the paths. Default model is the cheap gemini-2.5-flash-image; paid models (nano-banana-pro-preview, gemini-3-pro-image) require confirm_paid: true.",
+    "Generate or edit images via Gemini multimodal output (Nano Banana family). Text-to-image by default; pass input_images for image-to-image editing, reference, or composition. Optionally set aspect_ratio and image_size (best on the Pro image models). Saves PNG/JPEG/WebP to disk and returns the paths. Default model is the cheap gemini-3.1-flash-lite-image (1K images); paid models (nano-banana-pro-preview, gemini-3-pro-image) require confirm_paid: true.",
   inputSchema: {
     prompt: z
       .string()
@@ -58,7 +58,7 @@ export const generateImageConfig = {
       .string()
       .optional()
       .describe(
-        "Model id. Defaults to gemini-2.5-flash-image. Paid options: nano-banana-pro-preview, gemini-3-pro-image.",
+        "Model id. Defaults to gemini-3.1-flash-lite-image. Paid options: nano-banana-pro-preview, gemini-3-pro-image.",
       ),
     output_dir: z
       .string()

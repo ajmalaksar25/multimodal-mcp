@@ -84,12 +84,26 @@ export const MODELS: ModelEntry[] = [
     },
   },
   {
+    id: "gemini-3.1-flash-lite-image",
+    provider: "gemini",
+    displayName: "Gemini 3.1 Flash-Lite Image (Nano Banana 2 Lite)",
+    capabilities: ["image_generation"],
+    costTier: "cheap",
+    notes:
+      "Default image-generation model; cheap, fast text-to-image and edits at 1K. On Vertex AI it is served only from the global location.",
+    pricePer1MInput: 0.25,
+    pricePer1MOutput: 1.5,
+    pricePer1MImageOutput: 30,
+    pricePerImage: 0.0336,
+  },
+  {
     id: "gemini-2.5-flash-image",
     provider: "gemini",
     displayName: "Gemini 2.5 Flash Image (Nano Banana)",
     capabilities: ["image_generation"],
     costTier: "cheap",
-    notes: "Default image-generation model; cheap text-to-image and edits.",
+    notes:
+      "Google shuts it down on 2027-03-15; use gemini-3.1-flash-lite-image.",
     pricePer1MInput: 0.3,
     pricePer1MOutput: 2.5,
     pricePer1MImageOutput: 30,

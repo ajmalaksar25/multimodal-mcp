@@ -109,6 +109,9 @@ describe("current Google models and prices", () => {
     expect(ids).not.toContain("gemini-2.5-pro");
     expect(ids).not.toContain("gemini-3-pro-image-preview");
     expect(defaultModelFor("text")?.id).toBe("gemini-3.5-flash-lite");
+    expect(defaultModelFor("image_generation")?.id).toBe(
+      "gemini-3.1-flash-lite-image",
+    );
   });
 
   it("prices a retired id as the model Google serves for it", () => {

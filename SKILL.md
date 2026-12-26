@@ -53,7 +53,7 @@ that you can't do directly.
 - **`generate_image` returns file paths, not pixels.** Read the returned path to view
   or use the image; it is saved under `~/.multimodal-mcp/images/` unless `output_dir`
   is given.
-- **Paid models are gated.** `gemini-2.5-flash-image` is the cheap default. The Pro
+- **Paid models are gated.** `gemini-3.1-flash-lite-image` is the cheap default. The Pro
   models (`nano-banana-pro-preview`, `gemini-3-pro-image`) — and any model id
   not in the registry — require `confirm_paid: true`.
 - **Image-to-image / editing**: put the source image path(s) in `input_images` and
