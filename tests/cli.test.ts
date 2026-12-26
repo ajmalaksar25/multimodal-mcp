@@ -1,8 +1,15 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { asBackend, cmdModels, cmdStats, fmtUsd } from "../src/cli.js";
+import {
+  asBackend,
+  cmdModels,
+  cmdStats,
+  fmtUsd,
+  makePrompter,
+} from "../src/cli.js";
 
 // cmdStats/cmdModels take the parseArgs `values` object; pass a minimal cast.
 const values = (over: Record<string, unknown> = {}) =>
@@ -83,5 +90,47 @@ describe("cmdStats", () => {
     expect(out).toContain("gemini-2.5-flash-image");
     expect(out).toContain("By day");
     log.mockRestore();
+  });
+
+  it("shows today's spend against the budget even when a filter leaves today out", async () => {
+    const ts = new Date().toISOString();
+    await writeFile(
+      join(home, "usage.jsonl"),
+      `{"ts":"2026-06-20T09:00:00.000Z","tool":"t","model":"m","backend":"gemini","costUsd":1}\n{"ts":"${ts}","tool":"t","model":"m","backend":"gemini","costUsd":3}\n`,
+    );
+    vi.stubEnv("DAILY_BUDGET_USD", "5");
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await cmdStats(values({ until: "2026-06-30" }));
+    const out = log.mock.calls.map((c) => c[0]).join("\n");
+    expect(out).toContain("$3.00 spent today");
+    log.mockRestore();
+    vi.unstubAllEnvs();
+  });
+});
+
+describe("makePrompter", () => {
+  it("never shows the typed secret", async () => {
+    const input = new PassThrough();
+    let shown = "";
+    const write = vi
+      .spyOn(process.stdout, "write")
+      .mockImplementation((chunk) => {
+        shown += chunk;
+        return true;
+      });
+    const prompts = makePrompter(true, [], input);
+    try {
+      const backend = prompts.ask("Backend: ");
+      input.write("gemini\r");
+      expect(await backend).toBe("gemini");
+      const key = prompts.askSecret("Key: ");
+      input.write("SECRET\r");
+      expect(await key).toBe("SECRET");
+    } finally {
+      prompts.close();
+      write.mockRestore();
+    }
+    expect(shown).toContain("Key: ");
+    expect(shown).not.toContain("SECRET");
   });
 });

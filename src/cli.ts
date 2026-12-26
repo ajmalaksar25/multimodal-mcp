@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createInterface } from "node:readline/promises";
-import { pathToFileURL } from "node:url";
+import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import { detectAudioMimeType } from "./lib/audio.js";
 import {
@@ -15,7 +15,14 @@ import { startDashboard } from "./lib/dashboard.js";
 import { dailyBudgetUsd } from "./lib/env.js";
 import { detectImageMimeType } from "./lib/image.js";
 import { openBrowser } from "./lib/open.js";
-import { aggregate, type GroupStat, readUsage } from "./lib/usage.js";
+import { isEntryPoint } from "./lib/paths.js";
+import {
+  aggregate,
+  checkDailyBudget,
+  type GroupStat,
+  loggingDisabled,
+  readUsage,
+} from "./lib/usage.js";
 import { detectVideoMimeType } from "./lib/video.js";
 import {
   type Capability,
@@ -99,6 +106,10 @@ export function asBackend(value: string | undefined): Backend | undefined {
   fail(`Invalid --backend: ${value}. Use "gemini" or "vertex".`);
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function safeLoad(): Credentials {
   try {
     return loadStoredCredentials();
@@ -115,7 +126,7 @@ async function verifyBackend(backend: Backend): Promise<boolean> {
     console.log("✓ ok");
     return true;
   } catch (error) {
-    console.log(`✗ ${error instanceof Error ? error.message : String(error)}`);
+    console.log(`✗ ${errorMessage(error)}`);
     return false;
   }
 }
@@ -126,49 +137,89 @@ async function readAllStdinLines(): Promise<string[]> {
   return Buffer.concat(chunks).toString("utf8").split(/\r?\n/);
 }
 
-async function cmdLogin(): Promise<void> {
-  const interactive = process.stdin.isTTY === true;
+const AISTUDIO_KEY_URL = "https://aistudio.google.com/app/apikey";
 
-  // Interactive: readline with masked secret entry. Piped: read all of stdin
+// Shared by `login` and `setup`: ask for the backend and its credentials, store
+// them encrypted, and return the backend to verify.
+export async function promptAndSave(
+  prompts: Prompter,
+  offerKeyPage: boolean,
+): Promise<Backend> {
+  let creds: Credentials = {};
+  try {
+    creds = loadStoredCredentials();
+  } catch (error) {
+    console.log(
+      `${errorMessage(error)}\nSaving new credentials will replace that file.`,
+    );
+  }
+  const backend: Backend =
+    (await prompts.ask("Backend [gemini/vertex] (gemini): ")) === "vertex"
+      ? "vertex"
+      : "gemini";
+  if (backend === "vertex") {
+    creds.GCP_PROJECT_ID =
+      (await prompts.ask("GCP project id: ")) || creds.GCP_PROJECT_ID;
+    if (!creds.GCP_PROJECT_ID) fail("No project id entered; nothing saved.");
+    creds.GCP_LOCATION =
+      (await prompts.ask("GCP location (global): ")) ||
+      creds.GCP_LOCATION ||
+      "global";
+    console.log(
+      "Vertex uses Application Default Credentials (no API key). Run `gcloud auth application-default login` if you haven't.",
+    );
+  } else {
+    if (offerKeyPage) {
+      const open = (
+        await prompts.ask(`Open ${AISTUDIO_KEY_URL} to create a key? [Y/n]: `)
+      ).toLowerCase();
+      if (open !== "n") openBrowser(AISTUDIO_KEY_URL);
+    }
+    creds.GEMINI_API_KEY =
+      (await prompts.askSecret("Gemini API key: ")) || creds.GEMINI_API_KEY;
+    if (!creds.GEMINI_API_KEY) fail("No API key entered; nothing saved.");
+  }
+  saveCredentials(creds);
+  console.log(`Saved encrypted credentials to ${credentialsPath()}.`);
+  if (
+    backend === "gemini" &&
+    process.env.GEMINI_API_KEY &&
+    process.env.GEMINI_API_KEY !== creds.GEMINI_API_KEY
+  ) {
+    console.log(
+      "GEMINI_API_KEY is also set in the environment and wins over the saved key, so that is the key checked below.",
+    );
+  }
+  return backend;
+}
+
+async function askForCredentials(offerKeyPage: boolean): Promise<Backend> {
+  // Interactive: readline with hidden secret entry. Piped: read all of stdin
   // once and answer prompts in order (buffered-line races make sequential
   // readline questions unreliable on a non-TTY stream).
+  const interactive = process.stdin.isTTY === true;
+  if (!interactive) {
+    console.log("No terminal: reading the answers from stdin, one per line.");
+  }
   const prompts = makePrompter(
     interactive,
     interactive ? [] : await readAllStdinLines(),
   );
-
-  let chosenBackend: Backend = "gemini";
   try {
-    const creds: Credentials = { ...safeLoad() };
-    const backend =
-      (await prompts.ask("Backend [gemini/vertex] (gemini): ")) || "gemini";
-    chosenBackend = backend === "vertex" ? "vertex" : "gemini";
-    if (backend === "vertex") {
-      creds.GCP_PROJECT_ID =
-        (await prompts.ask("GCP project id: ")) || creds.GCP_PROJECT_ID;
-      creds.GCP_LOCATION =
-        (await prompts.ask("GCP location (global): ")) ||
-        creds.GCP_LOCATION ||
-        "global";
-      console.log(
-        "Vertex uses Application Default Credentials — run `gcloud auth application-default login` if you haven't.",
-      );
-    } else {
-      const key = await prompts.askSecret("Gemini API key: ");
-      if (key) creds.GEMINI_API_KEY = key;
-    }
-    saveCredentials(creds);
+    return await promptAndSave(prompts, offerKeyPage);
   } finally {
     prompts.close();
   }
+}
 
-  console.log(`Saved encrypted credentials to ${credentialsPath()}.`);
+async function cmdLogin(): Promise<void> {
+  const backend = await askForCredentials(false);
   if (!process.env.MULTIMODAL_MCP_PASSPHRASE) {
     console.log(
       "Sealed with a local key file (~/.multimodal-mcp/key) — this prevents accidental leaks (commits, syncs, plaintext config), but the key sits beside the data. For genuine at-rest protection and portability across machines, set MULTIMODAL_MCP_PASSPHRASE before login.",
     );
   }
-  await verifyBackend(chosenBackend);
+  await verifyBackend(backend);
 }
 
 interface Prompter {
@@ -177,7 +228,11 @@ interface Prompter {
   close(): void;
 }
 
-function makePrompter(interactive: boolean, lines: string[]): Prompter {
+export function makePrompter(
+  interactive: boolean,
+  lines: string[],
+  input: NodeJS.ReadableStream = process.stdin,
+): Prompter {
   if (!interactive) {
     let i = 0;
     const next = (query: string): Promise<string> => {
@@ -189,31 +244,22 @@ function makePrompter(interactive: boolean, lines: string[]): Prompter {
     return { ask: next, askSecret: next, close: () => {} };
   }
 
-  const rl = createInterface({
-    input: process.stdin,
-    output: process.stdout,
-    terminal: true,
-  });
-  let mask = false;
-  let promptShown = false;
-  const masked = rl as unknown as { _writeToOutput?: (s: string) => void };
-  masked._writeToOutput = (s: string) => {
-    if (!mask) process.stdout.write(s);
-    else if (!promptShown) {
-      process.stdout.write(s);
-      promptShown = true;
-    } else if (s.includes("\n")) process.stdout.write("\n");
-  };
-  return {
-    ask: async (query) => {
-      mask = false;
-      return (await rl.question(query)).trim();
+  let muted = false;
+  const output = new Writable({
+    write(chunk, _encoding, done) {
+      if (!muted) process.stdout.write(chunk);
+      done();
     },
+  });
+  const rl = createInterface({ input, output, terminal: true });
+  return {
+    ask: async (query) => (await rl.question(query)).trim(),
     askSecret: async (query) => {
-      mask = true;
-      promptShown = false;
-      const answer = (await rl.question(query)).trim();
-      mask = false;
+      process.stdout.write(query);
+      muted = true;
+      const answer = (await rl.question("")).trim();
+      muted = false;
+      process.stdout.write("\n");
       return answer;
     },
     close: () => rl.close(),
@@ -381,12 +427,10 @@ export async function cmdStats(values: Values): Promise<void> {
   if (summary.callsWithoutCost > 0) {
     console.log(`(${summary.callsWithoutCost} call(s) have no price data)`);
   }
-  const budget = dailyBudgetUsd();
-  if (budget !== undefined) {
-    const today = new Date().toISOString().slice(0, 10);
-    const spent = summary.byDay[today]?.costUsd ?? 0;
+  const status = await checkDailyBudget();
+  if (status) {
     console.log(
-      `Daily budget: ${fmtUsd(budget)} — ~${fmtUsd(spent)} spent today (${today})`,
+      `Daily budget: ${fmtUsd(status.budget)} — ~${fmtUsd(status.spentToday)} spent today (UTC)`,
     );
   }
   printGroup("By model", summary.byModel, true);
@@ -404,48 +448,13 @@ async function cmdDashboard(values: Values): Promise<void> {
   // The HTTP server keeps the process alive until Ctrl+C.
 }
 
-const AISTUDIO_KEY_URL = "https://aistudio.google.com/app/apikey";
 const MCP_ADD_HINT =
   "claude mcp add --scope user multimodal -- npx -y @ajmalaksar/multimodal-mcp serve";
 
 // Guided first-run: pick a backend, (for gemini) open the key page + paste,
 // store encrypted, verify access, and print the MCP-registration line.
 async function cmdSetup(): Promise<void> {
-  const interactive = process.stdin.isTTY === true;
-  const prompts = makePrompter(
-    interactive,
-    interactive ? [] : await readAllStdinLines(),
-  );
-  let chosenBackend: Backend = "gemini";
-  try {
-    const creds: Credentials = { ...safeLoad() };
-    const backend =
-      (await prompts.ask("Backend [gemini/vertex] (gemini): ")) || "gemini";
-    chosenBackend = backend === "vertex" ? "vertex" : "gemini";
-    if (backend === "vertex") {
-      creds.GCP_PROJECT_ID =
-        (await prompts.ask("GCP project id: ")) || creds.GCP_PROJECT_ID;
-      creds.GCP_LOCATION =
-        (await prompts.ask("GCP location (global): ")) ||
-        creds.GCP_LOCATION ||
-        "global";
-      console.log(
-        "Vertex uses Application Default Credentials (no API key). Run `gcloud auth application-default login` if you haven't.",
-      );
-    } else {
-      const open = (
-        await prompts.ask(`Open ${AISTUDIO_KEY_URL} to create a key? [Y/n]: `)
-      ).toLowerCase();
-      if (open !== "n") openBrowser(AISTUDIO_KEY_URL);
-      const key = await prompts.askSecret("Paste your Gemini API key: ");
-      if (key) creds.GEMINI_API_KEY = key;
-    }
-    saveCredentials(creds);
-  } finally {
-    prompts.close();
-  }
-  console.log(`Saved encrypted credentials to ${credentialsPath()}.`);
-  const ok = await verifyBackend(chosenBackend);
+  const ok = await verifyBackend(await askForCredentials(true));
   console.log(
     `\nRegister the MCP server with your agent (e.g. Claude Code):\n  ${MCP_ADD_HINT}`,
   );
@@ -464,16 +473,14 @@ async function cmdDoctor(values: Values): Promise<void> {
     : stored.GEMINI_API_KEY
       ? "stored"
       : "none";
-  const project = process.env.GCP_PROJECT_ID ?? stored.GCP_PROJECT_ID;
+  const project = process.env.GCP_PROJECT_ID || stored.GCP_PROJECT_ID;
   const budget = dailyBudgetUsd();
   console.log("multimodal-mcp doctor");
   console.log(`  config dir:      ${configDir()}`);
   console.log(`  default backend: ${defaultBackend()}`);
   console.log(`  gemini key:      ${geminiSrc}`);
   console.log(`  vertex project:  ${project ?? "none"}`);
-  console.log(
-    `  usage logging:   ${process.env.MULTIMODAL_MCP_NO_USAGE_LOG ? "off" : "on"}`,
-  );
+  console.log(`  usage logging:   ${loggingDisabled() ? "off" : "on"}`);
   console.log(`  daily budget:    ${budget != null ? `$${budget}` : "none"}`);
   await verifyBackend(backend);
 }
@@ -555,7 +562,7 @@ async function main(): Promise<void> {
 }
 
 // Only run when invoked directly (as the bin), not when imported by tests.
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isEntryPoint(import.meta.url)) {
   main().catch((err) => {
     if (err instanceof CliExit) return; // message already printed, exitCode set
     console.error(err instanceof Error ? err.message : String(err));

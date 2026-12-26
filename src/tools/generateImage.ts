@@ -26,7 +26,7 @@ import {
 export const generateImageConfig = {
   title: "Generate Image",
   description:
-    "Generate or edit images via Gemini multimodal output (Nano Banana family). Text-to-image by default; pass input_images for image-to-image editing, reference, or composition. Optionally set aspect_ratio and image_size (best on the Pro image models). Saves PNG/JPEG/WebP to disk and returns the paths. Default model is the cheap gemini-2.5-flash-image; paid models (nano-banana-pro-preview, gemini-3-pro-image-preview) require confirm_paid: true.",
+    "Generate or edit images via Gemini multimodal output (Nano Banana family). Text-to-image by default; pass input_images for image-to-image editing, reference, or composition. Optionally set aspect_ratio and image_size (best on the Pro image models). Saves PNG/JPEG/WebP to disk and returns the paths. Default model is the cheap gemini-2.5-flash-image; paid models (nano-banana-pro-preview, gemini-3-pro-image) require confirm_paid: true.",
   inputSchema: {
     prompt: z
       .string()
@@ -59,13 +59,13 @@ export const generateImageConfig = {
       .enum(["1K", "2K", "4K"])
       .optional()
       .describe(
-        "Output resolution. Supported on the Pro image models (e.g. gemini-3-pro-image-preview).",
+        "Output resolution. Supported on the Pro image models (e.g. gemini-3-pro-image).",
       ),
     model: z
       .string()
       .optional()
       .describe(
-        "Model id. Defaults to gemini-2.5-flash-image. Paid options: nano-banana-pro-preview, gemini-3-pro-image-preview.",
+        "Model id. Defaults to gemini-2.5-flash-image. Paid options: nano-banana-pro-preview, gemini-3-pro-image.",
       ),
     output_dir: z
       .string()
@@ -160,12 +160,6 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       imageSize: args.image_size,
     });
 
-    if (result.files.length === 0) {
-      return errorResult(
-        `Model ${modelId} returned no image data. Response text: ${result.text ?? "(none)"}`,
-      );
-    }
-
     await logUsage({
       ts: new Date().toISOString(),
       tool: "generate_image",
@@ -177,8 +171,15 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       costUsd: estimateCost(result.model, {
         promptTokens: result.usage?.promptTokens,
         imageCount: result.files.length,
+        imageSize: args.image_size,
       }),
     });
+
+    if (result.files.length === 0) {
+      return errorResult(
+        `Model ${modelId} returned no image data. Response text: ${result.text ?? "(none)"}`,
+      );
+    }
 
     const summary =
       result.files.length === 1

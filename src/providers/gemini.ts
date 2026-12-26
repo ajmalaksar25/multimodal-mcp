@@ -1,3 +1,4 @@
+import { openAsBlob } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -28,7 +29,9 @@ function buildClient(backend: Backend): GoogleGenAI {
     const { project, location } = requireVertexConfig();
     return new GoogleGenAI({ vertexai: true, project, location });
   }
-  return new GoogleGenAI({ apiKey: requireGeminiKey() });
+  // Explicit, because GOOGLE_GENAI_USE_VERTEXAI in the environment would
+  // otherwise send this backend's calls to Vertex AI.
+  return new GoogleGenAI({ vertexai: false, apiKey: requireGeminiKey() });
 }
 
 export function getClient(backend: Backend = defaultBackend()): GoogleGenAI {
@@ -68,6 +71,7 @@ export interface GenerateTextOptions {
 export interface GenerateResult {
   text: string;
   model: string;
+  noTextReason?: string; // why `text` is empty, e.g. MAX_TOKENS or SAFETY
   usage?: {
     promptTokens?: number;
     completionTokens?: number;
@@ -140,73 +144,80 @@ export interface AnalyzeMediaOptions {
 
 const DEFAULT_PROCESSING_TIMEOUT_MS = 5 * 60_000;
 
-async function buildMediaPart(opts: AnalyzeMediaOptions): Promise<Part> {
-  const client = getClient(opts.backend);
-  const stats = await stat(opts.filePath);
-  const threshold = opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES;
+// Uploads a file, waits until Google has processed it, runs `use`, then deletes
+// the upload: nothing refers to it afterwards, and it would otherwise stay in the
+// account (and its storage quota) for 48 hours.
+async function withUploadedFile<T>(
+  client: GoogleGenAI,
+  opts: AnalyzeMediaOptions,
+  use: (part: Part) => Promise<T>,
+): Promise<T> {
   const timeoutMs = opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
-
-  if (stats.size <= threshold) {
-    const bytes = await readFile(opts.filePath);
-    return {
-      inlineData: {
-        data: bytes.toString("base64"),
-        mimeType: opts.mimeType,
-      },
-    };
-  }
-
+  // A Blob, not the path: given a path the SDK puts the file name in an HTTP
+  // header, which fails for any name outside Latin-1.
   let uploaded = await client.files.upload({
-    file: opts.filePath,
+    file: await openAsBlob(opts.filePath),
     config: { mimeType: opts.mimeType },
   });
-  const start = Date.now();
-  while (uploaded.state === "PROCESSING") {
-    if (Date.now() - start > timeoutMs) {
+  const name = uploaded.name;
+  try {
+    const start = Date.now();
+    while (uploaded.state === "PROCESSING") {
+      if (Date.now() - start > timeoutMs) {
+        throw new Error(
+          `Files API processing timed out after ${Math.round(timeoutMs / 1000)}s (file: ${name}).`,
+        );
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+      if (!name) {
+        throw new Error("Uploaded file has no name; cannot poll for state.");
+      }
+      uploaded = await withRetry(() => client.files.get({ name }));
+    }
+    if (uploaded.state !== "ACTIVE") {
       throw new Error(
-        `Files API processing timed out after ${Math.round(timeoutMs / 1000)}s (file: ${uploaded.name}).`,
+        `Files API upload did not become ACTIVE; final state: ${uploaded.state ?? "unknown"}.`,
       );
     }
-    await new Promise((r) => setTimeout(r, 2000));
-    if (!uploaded.name) {
-      throw new Error("Uploaded file has no name; cannot poll for state.");
-    }
-    uploaded = await client.files.get({ name: uploaded.name });
+    return await use({
+      fileData: { fileUri: uploaded.uri, mimeType: opts.mimeType },
+    });
+  } finally {
+    if (name) await client.files.delete({ name }).catch(() => {});
   }
-  if (uploaded.state !== "ACTIVE") {
-    throw new Error(
-      `Files API upload did not become ACTIVE; final state: ${uploaded.state ?? "unknown"}.`,
-    );
-  }
-  return {
-    fileData: {
-      fileUri: uploaded.uri,
-      mimeType: opts.mimeType,
-    },
-  };
 }
 
 async function generateContentWithMedia(
   opts: AnalyzeMediaOptions,
 ): Promise<GenerateResult> {
   const client = getClient(opts.backend);
-  const mediaPart = await buildMediaPart(opts);
-  const response = await withRetry(() =>
-    client.models.generateContent({
-      model: opts.model,
-      contents: [
-        {
-          role: "user",
-          parts: [mediaPart, { text: opts.prompt }],
+  const ask = async (mediaPart: Part): Promise<GenerateResult> => {
+    const response = await withRetry(() =>
+      client.models.generateContent({
+        model: opts.model,
+        contents: [
+          {
+            role: "user",
+            parts: [mediaPart, { text: opts.prompt }],
+          },
+        ],
+        config: {
+          temperature: opts.temperature,
+          maxOutputTokens: opts.maxOutputTokens,
         },
-      ],
-      config: {
-        temperature: opts.temperature,
-        maxOutputTokens: opts.maxOutputTokens,
-      },
-    }),
-  );
-  return shapeResult(response, opts.model);
+      }),
+    );
+    return shapeResult(response, opts.model);
+  };
+
+  const { size } = await stat(opts.filePath);
+  if (size > (opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES)) {
+    return withUploadedFile(client, opts, ask);
+  }
+  const bytes = await readFile(opts.filePath);
+  return ask({
+    inlineData: { data: bytes.toString("base64"), mimeType: opts.mimeType },
+  });
 }
 
 export async function analyzeAudio(
@@ -308,6 +319,8 @@ export async function generateImage(
   let imageIndex = 0;
 
   for (const part of parts) {
+    // Interim drafts and reasoning, not the result (and drafts aren't billed).
+    if (part.thought) continue;
     if (part.inlineData?.data && part.inlineData?.mimeType) {
       const buf = Buffer.from(part.inlineData.data, "base64");
       const filename = opts.filenameFn(part.inlineData.mimeType, imageIndex);
@@ -324,19 +337,25 @@ export async function generateImage(
     }
   }
 
-  const usage = response.usageMetadata
-    ? {
-        promptTokens: response.usageMetadata.promptTokenCount,
-        completionTokens: response.usageMetadata.candidatesTokenCount,
-      }
-    : undefined;
-
   return {
     model: opts.model,
     files,
     text: texts.length > 0 ? texts.join("\n") : undefined,
-    usage,
+    usage: shapeUsage(response),
   };
+}
+
+function shapeUsage(
+  response: GenerateContentResponse,
+): GenerateResult["usage"] {
+  const u = response.usageMetadata;
+  if (!u) return undefined;
+  // Thinking tokens are billed as output but counted separately by the API.
+  const completionTokens =
+    u.candidatesTokenCount == null && u.thoughtsTokenCount == null
+      ? undefined
+      : (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0);
+  return { promptTokens: u.promptTokenCount, completionTokens };
 }
 
 function shapeResult(
@@ -344,11 +363,10 @@ function shapeResult(
   model: string,
 ): GenerateResult {
   const text = response.text ?? "";
-  const usage = response.usageMetadata
-    ? {
-        promptTokens: response.usageMetadata.promptTokenCount,
-        completionTokens: response.usageMetadata.candidatesTokenCount,
-      }
-    : undefined;
-  return { text, model, usage };
+  const noTextReason = text
+    ? undefined
+    : (response.promptFeedback?.blockReason ??
+      response.candidates?.[0]?.finishReason ??
+      "no reason given");
+  return { text, model, noTextReason, usage: shapeUsage(response) };
 }

@@ -50,6 +50,7 @@ export const listModelsConfig = {
         pricePer1MInput: z.number().optional(),
         pricePer1MOutput: z.number().optional(),
         pricePerImage: z.number().optional(),
+        pricePerImage4K: z.number().optional(),
       }),
     ),
     count: z.number(),
