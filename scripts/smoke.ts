@@ -12,7 +12,7 @@ async function main(): Promise<void> {
     console.log(`  - ${m.id} [${m.provider}, ${m.costTier}]`);
   }
 
-  console.log("\n--- generate_text (default model, gemini-2.5-flash) ---");
+  console.log("\n--- generate_text (default model) ---");
   const result = await handleGenerateText({
     prompt: "Reply with exactly: pong",
     max_output_tokens: 256,
@@ -21,10 +21,10 @@ async function main(): Promise<void> {
   console.log(`  model: ${result.structuredContent?.model}`);
   console.log(`  usage: ${JSON.stringify(result.structuredContent?.usage)}`);
 
-  console.log("\n--- generate_text (explicit gemini-2.5-pro override) ---");
+  console.log("\n--- generate_text (explicit gemini-3.8-flash override) ---");
   const result2 = await handleGenerateText({
     prompt: "Reply with exactly: pong",
-    model: "gemini-2.5-pro",
+    model: "gemini-3.8-flash",
     max_output_tokens: 256,
   });
   console.log(`  text: ${JSON.stringify(result2.content[0]?.text)}`);

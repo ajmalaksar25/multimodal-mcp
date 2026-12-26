@@ -36,28 +36,34 @@ that you can't do directly.
 |---|---|---|
 | `list_models` | `capability?`, `provider?`, `include_paid?` | model list |
 | `generate_text` | `prompt`, `model?`, `system?`, `backend?` | text |
-| `analyze_image` | `image` (abs path), `prompt?`, `model?`, `backend?` | description text |
-| `analyze_audio` | `audio` (abs path), `prompt?`, `backend?` | transcript text |
-| `analyze_video` | `video` (abs path), `prompt?`, `backend?` | description text |
+| `analyze_image` | `image` (abs path, URL, or array), `prompt?`, `model?`, `backend?` | description text |
+| `analyze_audio` | `audio` (abs path, URL, or array), `prompt?`, `backend?` | transcript text |
+| `analyze_video` | `video` (abs path, URL, YouTube link, or array), `prompt?`, `backend?` | description text |
 | `generate_image` | `prompt`, `input_images?` (paths), `aspect_ratio?`, `image_size?`, `model?`, `output_dir?`, `confirm_paid?`, `backend?` | saved file paths |
+| `generate_video` | `prompt`, `confirm_paid` (required), `input_images?`, `duration_sec?`, `aspect_ratio?`, `resolution?`, `model?`, `output_dir?` | saved file paths (takes minutes) |
 | `get_usage_stats` | `since?`, `until?` (ISO dates) | usage summary (calls, tokens, est. cost by model/tool/backend) |
 
 ## Conventions & gotchas
 
+- **URLs and several files**: the analyze tools also take public http(s) URLs (and
+  YouTube links for video), or an array to ask one question about several.
+- **Cost**: model calls return `cost_usd` and token counts; `cost_usd` is absent
+  when the price is unknown.
 - **Pass absolute file paths** to the analyze tools. The server's working directory
   is whatever the host launched it in, so relative paths are unreliable.
 - **`generate_image` returns file paths, not pixels.** Read the returned path to view
   or use the image; it is saved under `~/.multimodal-mcp/images/` unless `output_dir`
   is given.
-- **Paid models are gated.** `gemini-2.5-flash-image` is the cheap default. The Pro
-  models (`nano-banana-pro-preview`, `gemini-3-pro-image-preview`) — and any model id
+- **Paid models are gated.** `gemini-3.1-flash-lite-image` is the cheap default. The Pro
+  models (`nano-banana-pro-preview`, `gemini-3-pro-image`) — and any model id
   not in the registry — require `confirm_paid: true`.
 - **Image-to-image / editing**: put the source image path(s) in `input_images` and
   describe the edit in `prompt`.
 - **Aspect ratio / resolution** (`aspect_ratio`, `image_size`) are best honored by the
   Pro image models.
 - **Backends**: default is `gemini` (AI Studio). Pass `backend: "vertex"` to route a
-  call through Vertex AI (needs Google Cloud project + ADC).
+  call through Vertex AI (needs Google Cloud project + ADC). `provider` is the same
+  setting and also takes `openai`.
 
 ## Examples
 
@@ -72,7 +78,7 @@ generate_image { "prompt": "minimalist mountain landscape at dawn, vector style"
 generate_image { "prompt": "remove the background, keep only the product", "input_images": ["/abs/path/shoe.png"] }
 
 // High-quality generation with a paid model
-generate_image { "prompt": "app icon, rounded, gradient", "model": "nano-banana-pro-preview", "confirm_paid": true }
+generate_image { "prompt": "app icon, rounded, gradient", "model": "gemini-3-pro-image", "confirm_paid": true }
 ```
 
 ## CLI equivalent

@@ -24,7 +24,7 @@ export function usageLogPath(): string {
   return resolve(configDir(), "usage.jsonl");
 }
 
-function loggingDisabled(): boolean {
+export function loggingDisabled(): boolean {
   const v = process.env.MULTIMODAL_MCP_NO_USAGE_LOG;
   return v === "1" || v === "true";
 }

@@ -6,13 +6,15 @@ import {
 } from "node:crypto";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { resolvePath } from "./paths.js";
 
 // Credentials are stored AES-256-GCM encrypted at rest. The key comes from
 // MULTIMODAL_MCP_PASSPHRASE when set (key never touches disk — genuine at-rest
@@ -29,9 +31,7 @@ export interface Credentials {
 }
 
 export function configDir(): string {
-  return (
-    process.env.MULTIMODAL_MCP_HOME ?? resolve(homedir(), ".multimodal-mcp")
-  );
+  return resolvePath(process.env.MULTIMODAL_MCP_HOME || "~/.multimodal-mcp");
 }
 
 export function credentialsPath(): string {
@@ -50,24 +50,44 @@ const SCRYPT_N_V2 = 2 ** 16;
 const SCRYPT_N_V1 = 16384;
 const SCRYPT_MAXMEM = 128 * 1024 * 1024; // N=2^16 needs ~64 MB, above the 32 MB default
 
+const KEY_BYTES = 32;
+
 function deriveKey(salt: Buffer, scryptN: number): Buffer {
   const passphrase = process.env.MULTIMODAL_MCP_PASSPHRASE;
   if (passphrase) {
-    return scryptSync(passphrase, salt, 32, {
+    return scryptSync(passphrase, salt, KEY_BYTES, {
       N: scryptN,
       r: 8,
       p: 1,
       maxmem: SCRYPT_MAXMEM,
     });
   }
+  return readFileSync(keyFilePath());
+}
+
+function tempPath(path: string): string {
+  return `${path}.${process.pid}.tmp`;
+}
+
+// Creates the local key if there is none, or replaces a damaged one (nothing
+// can be decrypted with it anyway). Linking a finished temp file into place is
+// atomic and never replaces an existing key, so two processes logging in at
+// once end up sharing one key.
+function ensureKeyFile(): void {
   const keyPath = keyFilePath();
   if (existsSync(keyPath)) {
-    return readFileSync(keyPath);
+    if (readFileSync(keyPath).length === KEY_BYTES) return;
+    rmSync(keyPath);
   }
-  const key = randomBytes(32);
-  mkdirSync(configDir(), { recursive: true, mode: 0o700 });
-  writeFileSync(keyPath, key, { mode: 0o600 });
-  return key;
+  const temp = tempPath(keyPath);
+  writeFileSync(temp, randomBytes(KEY_BYTES), { mode: 0o600 });
+  try {
+    linkSync(temp, keyPath);
+  } catch {
+    // Another process won, or the file system has no hard links.
+    if (!existsSync(keyPath)) renameSync(temp, keyPath);
+  }
+  rmSync(temp, { force: true });
 }
 
 function encrypt(plaintext: string): Buffer {
@@ -122,9 +142,12 @@ function decrypt(buf: Buffer): string {
 
 export function saveCredentials(creds: Credentials): void {
   mkdirSync(configDir(), { recursive: true, mode: 0o700 });
-  writeFileSync(credentialsPath(), encrypt(JSON.stringify(creds)), {
-    mode: 0o600,
-  });
+  if (!process.env.MULTIMODAL_MCP_PASSPHRASE) ensureKeyFile();
+  // Replace the store in one step: a reader never sees half a file, and the new
+  // file always gets mode 600 (writing in place would keep an old, wider mode).
+  const temp = tempPath(credentialsPath());
+  writeFileSync(temp, encrypt(JSON.stringify(creds)), { mode: 0o600 });
+  renameSync(temp, credentialsPath());
 }
 
 // Returns {} when no store exists; throws a clear error if it can't be decrypted

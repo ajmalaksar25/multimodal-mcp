@@ -53,8 +53,14 @@ export const listModelsConfig = {
         price: z
           .object({
             per1MInput: z.number().optional(),
+            per1MCachedInput: z.number().optional(),
             per1MOutput: z.number().optional(),
+            per1MImageOutput: z.number().optional(),
             perImage: z.number().optional(),
+            perImage4K: z.number().optional(),
+            perSecond: z.number().optional(),
+            perVideo: z.number().optional(),
+            vertexRegionalRate: z.number().optional(),
             source: z.enum(["api", "overlay", "unknown"]),
           })
           .optional(),

@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-
+import { isEntryPoint } from "./lib/paths.js";
 import {
   analyzeAudioConfig,
   handleAnalyzeAudio,
@@ -82,6 +81,9 @@ export function createServer(): McpServer {
 }
 
 export async function runStdioServer(): Promise<void> {
+  // stdout carries JSON-RPC only; @google/genai reports some settings with
+  // console.debug, which Node also writes to stdout.
+  console.log = console.info = console.debug = console.error;
   const server = createServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);
@@ -89,7 +91,7 @@ export async function runStdioServer(): Promise<void> {
 
 // Auto-start only when invoked directly (node dist/server.js); importing this
 // module from the CLI must not spawn a second server.
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isEntryPoint(import.meta.url)) {
   runStdioServer().catch((err) => {
     console.error(
       "multimodal-mcp fatal:",

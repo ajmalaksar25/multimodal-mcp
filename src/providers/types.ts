@@ -13,8 +13,9 @@ export interface GenerateTextOptions {
 
 export interface AnalyzeMediaOptions {
   model: string;
-  filePath: string;
+  filePath: string; // a local path or an http(s) URL
   mimeType: string;
+  more?: Array<{ filePath: string; mimeType: string }>; // further files
   prompt: string;
   inlineThresholdBytes?: number;
   processingTimeoutMs?: number;
@@ -64,23 +65,26 @@ export interface GenerateVideoOptions {
   providerParams?: Record<string, unknown>;
 }
 
+export interface TokenUsage {
+  promptTokens?: number;
+  completionTokens?: number; // includes thoughtsTokens and imageTokens
+  thoughtsTokens?: number;
+  cachedTokens?: number; // part of promptTokens
+  imageTokens?: number; // generated image output
+}
+
 export interface GenerateResult {
   text: string;
   model: string;
-  usage?: {
-    promptTokens?: number;
-    completionTokens?: number;
-  };
+  noTextReason?: string; // why `text` is empty, e.g. MAX_TOKENS or SAFETY
+  usage?: TokenUsage;
 }
 
 export interface GenerateImageResult {
   model: string;
   files: Array<{ path: string; mimeType: string; bytes: number }>;
   text?: string;
-  usage?: {
-    promptTokens?: number;
-    completionTokens?: number;
-  };
+  usage?: TokenUsage;
 }
 
 // Video generation is async at every provider (submit → poll → download). The
@@ -98,12 +102,7 @@ export interface GenerateVideoResult {
     durationSec?: number;
   }>;
   text?: string;
-  usage?: {
-    promptTokens?: number;
-    completionTokens?: number;
-    videoSeconds?: number;
-    videoCount?: number;
-  };
+  usage?: TokenUsage & { videoSeconds?: number; videoCount?: number };
 }
 
 // A pluggable connector. Adding a provider = implementing this once; the
@@ -117,6 +116,9 @@ export interface Provider {
   // The curated default model id for a capability (used only when the caller
   // names no model), or undefined to let the registry pick the cheapest match.
   defaultModelId(capability: Capability): string | undefined;
+  // What is known about an id that listModels doesn't return, such as a retired
+  // one the API still accepts, so its calls can be priced.
+  knownModel?(id: string): ProviderModel | undefined;
   // Auth/connectivity check (lists one model). Throws if creds are rejected.
   validate(): Promise<void>;
   generateText(opts: GenerateTextOptions): Promise<GenerateResult>;

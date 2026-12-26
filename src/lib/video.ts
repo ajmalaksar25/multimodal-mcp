@@ -1,4 +1,4 @@
-import { extname } from "node:path";
+import { extensionOf, isYouTubeUrl } from "./paths.js";
 
 export type SupportedVideoMime =
   | "video/mp4"
@@ -26,7 +26,9 @@ const EXTENSION_TO_MIME: Record<string, SupportedVideoMime> = {
 export function detectVideoMimeType(
   filePath: string,
 ): SupportedVideoMime | null {
-  const ext = extname(filePath).toLowerCase();
+  // Gemini takes a YouTube link as a video part.
+  if (isYouTubeUrl(filePath)) return "video/mp4";
+  const ext = extensionOf(filePath);
   return EXTENSION_TO_MIME[ext] ?? null;
 }
 

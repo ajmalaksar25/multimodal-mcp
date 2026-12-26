@@ -4,19 +4,61 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 5 * * 1" # Mondays, to notice what changed around us
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: # a new push stops the checks of the one before it
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  test:
+    name: test (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS runners can take 25 minutes to start: weekly and by hand, never on a pull request
+        os: ${{ fromJSON(contains(fromJSON('["schedule","workflow_dispatch"]'), github.event_name) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        node: [24]
+        include:
+          - { os: ubuntu-latest, node: 20 }
+          - { os: ubuntu-latest, node: 22 }
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run lint
+        if: runner.os == 'Linux' # Windows checks files out with CRLF
       - run: pnpm run typecheck
       - run: pnpm test
       - run: pnpm run build
+
+  # Installs the tarball with npm, so it also gets the newest dependency versions
+  # that package.json allows, as a user would.
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - run: pnpm pack --out "$RUNNER_TEMP/package.tgz"
+      - name: Install into an empty folder
+        run: |
+          mkdir "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
+          npm init -y && npm install ../package.tgz
+      - name: List the tools over stdio
+        run: pnpm exec tsx scripts/check-package.ts "$RUNNER_TEMP/app/node_modules/.bin/multimodal-mcp"

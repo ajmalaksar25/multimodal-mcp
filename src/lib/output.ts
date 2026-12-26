@@ -1,28 +1,23 @@
-import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import { constants } from "node:fs";
+import { access, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { resolvePath } from "./paths.js";
 
 // Default output root: the MULTIMODAL_MCP_OUTPUT_DIR override, else
 // ~/.multimodal-mcp. Never the package dir — that lands in an unwritable
 // node_modules on a published install and is wiped on reinstall.
 function defaultRoot(): string {
-  return (
-    process.env.MULTIMODAL_MCP_OUTPUT_DIR ??
-    resolve(homedir(), ".multimodal-mcp")
-  );
+  return process.env.MULTIMODAL_MCP_OUTPUT_DIR || "~/.multimodal-mcp";
 }
 
 export async function resolveOutputDir(
   override: string | undefined,
   fallbackSubdir: string,
 ): Promise<string> {
-  const dir =
-    override !== undefined
-      ? isAbsolute(override)
-        ? override
-        : resolve(process.cwd(), override)
-      : resolve(defaultRoot(), fallbackSubdir);
+  const dir = resolvePath(override ?? join(defaultRoot(), fallbackSubdir));
   await mkdir(dir, { recursive: true });
+  // Surface an unwritable directory now, not after the image has been paid for.
+  await access(dir, constants.W_OK);
   return dir;
 }
 

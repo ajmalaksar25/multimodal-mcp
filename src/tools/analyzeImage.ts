@@ -13,7 +13,7 @@ const { config, handle } = makeAnalyzeTool({
   supportedHint: "jpg, png, webp, gif, heic, heif",
   mimeExample: "image/png",
   description:
-    "Describe or analyze a local image file (jpg, png, webp, gif, heic, heif) via Gemini. Files <=18 MB are sent inline; larger files are uploaded through the Gemini Files API and polled until ACTIVE before generation. Default prompt produces a thorough description; override prompt for OCR, design critique, screenshot debugging, etc.",
+    "Describe or analyze an image (local path or URL; several at once as an array; jpg, png, webp, gif, heic, heif) via Gemini. Files <=18 MB are sent inline; larger files are uploaded through the Gemini Files API and polled until ACTIVE before generation. Default prompt produces a thorough description; override prompt for OCR, design critique, screenshot debugging, etc.",
   pathDescribe:
     "Absolute path to a local image file. Supported: jpg, png, webp, gif, heic, heif.",
   promptDescribe:

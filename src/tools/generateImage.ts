@@ -4,8 +4,7 @@ import {
   resolveOutputDir,
   timestampedFilename,
 } from "../lib/output.js";
-import { logUsage } from "../lib/usage.js";
-import { effectiveCostTier, estimateCost } from "../models/registry.js";
+import { effectiveCostTier } from "../models/registry.js";
 import {
   assertCapability,
   backendInput,
@@ -13,13 +12,15 @@ import {
   errorResult,
   loadInlineImages,
   providerInput,
+  recordCall,
   resolveSelection,
+  usageOutput,
 } from "./shared.js";
 
 export const generateImageConfig = {
   title: "Generate Image",
   description:
-    "Generate or edit images via a provider's multimodal image model (e.g. Gemini's Nano Banana family). Text-to-image by default; pass input_images for image-to-image editing, reference, or composition. Optionally set aspect_ratio and image_size (best on the Pro image models). Saves PNG/JPEG/WebP to disk and returns the paths. Defaults to the cheap gemini-2.5-flash-image; paid or unverified-cost models require confirm_paid: true.",
+    "Generate or edit images via a provider's multimodal image model (e.g. Gemini's Nano Banana family). Text-to-image by default; pass input_images for image-to-image editing, reference, or composition. Optionally set aspect_ratio and image_size (best on the Pro image models). Saves PNG/JPEG/WebP to disk and returns the paths. Defaults to the cheap gemini-3.1-flash-lite-image (1K images); paid or unverified-cost models require confirm_paid: true.",
   inputSchema: {
     prompt: z
       .string()
@@ -52,7 +53,7 @@ export const generateImageConfig = {
       .enum(["1K", "2K", "4K"])
       .optional()
       .describe(
-        "Output resolution. Supported on the Pro image models (e.g. gemini-3-pro-image-preview).",
+        "Output resolution. Supported on the Pro image models (e.g. gemini-3-pro-image).",
       ),
     size: z
       .string()
@@ -90,7 +91,7 @@ export const generateImageConfig = {
       .string()
       .optional()
       .describe(
-        "Model id (optionally 'provider:nativeId'). Defaults to gemini-2.5-flash-image. Paid options: nano-banana-pro-preview, gemini-3-pro-image-preview.",
+        "Model id (optionally 'provider:nativeId'). Defaults to gemini-3.1-flash-lite-image. Paid options: nano-banana-pro-preview, gemini-3-pro-image, openai:gpt-image-1.",
       ),
     output_dir: z
       .string()
@@ -119,12 +120,7 @@ export const generateImageConfig = {
     model: z.string(),
     provider: z.string(),
     text: z.string().optional(),
-    usage: z
-      .object({
-        promptTokens: z.number().optional(),
-        completionTokens: z.number().optional(),
-      })
-      .optional(),
+    ...usageOutput,
   },
   annotations: {
     title: "Generate Image",
@@ -204,25 +200,21 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       outputFormat: args.output_format,
     });
 
+    const cost = await recordCall({
+      tool: "generate_image",
+      providerId: provider.id,
+      model,
+      usage: result.usage,
+      imageCount: result.files.length,
+      imageSize: args.image_size,
+    });
+
     if (result.files.length === 0) {
-      return errorResult(
+      const failed = errorResult(
         `Model ${model.id} returned no image data. Response text: ${result.text ?? "(none)"}`,
       );
+      return { ...failed, content: [...failed.content, cost.block] };
     }
-
-    await logUsage({
-      ts: new Date().toISOString(),
-      tool: "generate_image",
-      model: result.model,
-      backend: provider.id,
-      promptTokens: result.usage?.promptTokens,
-      completionTokens: result.usage?.completionTokens,
-      imageCount: result.files.length,
-      costUsd: estimateCost(model, {
-        promptTokens: result.usage?.promptTokens,
-        imageCount: result.files.length,
-      }),
-    });
 
     const summary =
       result.files.length === 1
@@ -237,6 +229,7 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
           type: "text" as const,
           text: result.text ? `${summary}\n\n${result.text}` : summary,
         },
+        cost.block,
       ],
       structuredContent: {
         files: result.files,
@@ -244,6 +237,7 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
         provider: provider.id,
         text: result.text,
         usage: result.usage,
+        ...cost.fields,
       },
     };
   } catch (error) {

@@ -6,6 +6,7 @@ import * as gemini from "../src/providers/gemini.js";
 
 // A minimal fake of the @google/genai client surface the provider uses.
 function fakeClient(overrides: Record<string, unknown> = {}) {
+  const { files, ...rest } = overrides;
   return {
     models: {
       generateContent: vi.fn().mockResolvedValue({
@@ -16,9 +17,11 @@ function fakeClient(overrides: Record<string, unknown> = {}) {
     files: {
       upload: vi.fn(),
       get: vi.fn(),
+      delete: vi.fn().mockResolvedValue({}),
+      ...(files as object),
     },
-    ...overrides,
-  } as unknown as ReturnType<typeof gemini.getClient>;
+    ...rest,
+  } as unknown as Awaited<ReturnType<typeof gemini.getClient>>;
 }
 
 describe("gemini provider", () => {
@@ -332,5 +335,81 @@ describe("gemini provider", () => {
         pollIntervalMs: 1,
       }),
     ).rejects.toThrow(/bad prompt/);
+  });
+
+  it("deletes an upload that never becomes ACTIVE", async () => {
+    const upload = vi
+      .fn()
+      .mockResolvedValue({ name: "files/abc", uri: "u", state: "FAILED" });
+    const client = fakeClient({ files: { upload } });
+    gemini.setClient("gemini", client);
+    const filePath = join(tmp, "bad.mp4");
+    await writeFile(filePath, "data");
+    await expect(
+      gemini.analyzeMedia({
+        model: "m",
+        filePath,
+        mimeType: "video/mp4",
+        prompt: "describe",
+        inlineThresholdBytes: 0,
+      }),
+    ).rejects.toThrow(/FAILED/);
+    expect(client.files.delete).toHaveBeenCalledWith({ name: "files/abc" });
+  });
+
+  it("survives a transient error while polling an upload", async () => {
+    const file = { name: "files/abc", uri: "u" };
+    const get = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("busy"), { status: 503 }))
+      .mockResolvedValue({ ...file, state: "ACTIVE" });
+    const upload = vi.fn().mockResolvedValue({ ...file, state: "PROCESSING" });
+    gemini.setClient("gemini", fakeClient({ files: { upload, get } }));
+    const filePath = join(tmp, "big.mp4");
+    await writeFile(filePath, "data");
+    const result = await gemini.analyzeMedia({
+      model: "m",
+      filePath,
+      mimeType: "video/mp4",
+      prompt: "describe",
+      inlineThresholdBytes: 0,
+    });
+    expect(result.text).toBe("hello");
+  }, 10000);
+
+  it("counts thinking tokens as output", async () => {
+    const generateContent = vi.fn().mockResolvedValue({
+      text: "hi",
+      usageMetadata: {
+        promptTokenCount: 3,
+        candidatesTokenCount: 5,
+        thoughtsTokenCount: 700,
+      },
+    });
+    gemini.setClient("gemini", fakeClient({ models: { generateContent } }));
+    const result = await gemini.generateText({ model: "m", prompt: "hi" });
+    expect(result.usage?.completionTokens).toBe(705);
+  });
+
+  it("generateImage skips the model's interim drafts", async () => {
+    const image = (data: string) => ({
+      inlineData: {
+        data: Buffer.from(data).toString("base64"),
+        mimeType: "image/png",
+      },
+    });
+    const parts = [{ ...image("draft"), thought: true }, image("final")];
+    const generateContent = vi
+      .fn()
+      .mockResolvedValue({ candidates: [{ content: { parts } }] });
+    gemini.setClient("gemini", fakeClient({ models: { generateContent } }));
+    const result = await gemini.generateImage({
+      model: "m",
+      prompt: "a cat",
+      outputDir: tmp,
+      filenameFn: (_mime, i) => `${i}.png`,
+    });
+    expect(result.files).toHaveLength(1);
+    expect(await readFile(join(tmp, "0.png"), "utf8")).toBe("final");
   });
 });

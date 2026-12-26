@@ -1,9 +1,13 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config as loadDotenv } from "dotenv";
 import { z } from "zod";
-import { type Credentials, loadStoredCredentials } from "./credentials.js";
+import {
+  type Credentials,
+  credentialsPath,
+  loadStoredCredentials,
+} from "./credentials.js";
 
 // Load .env files from the package root regardless of cwd, so the MCP
 // server picks up credentials whether launched via `pnpm dev`, the built
@@ -27,7 +31,11 @@ const envSchema = z.object({
   DAILY_BUDGET_USD: z.string().optional(),
 });
 
-const parsed = envSchema.safeParse(process.env);
+// A blank variable (an unfilled line copied from .env.example, or "" in an MCP
+// config) means "not set"; it must not hide the stored credentials.
+const parsed = envSchema.safeParse(
+  Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== "")),
+);
 if (!parsed.success) {
   throw new Error(`Invalid environment: ${parsed.error.message}`);
 }
@@ -51,47 +59,46 @@ export function isOffline(): boolean {
   return v === "1" || v === "true";
 }
 
-// Encrypted store is consulted only when an env var is absent, so env always wins.
-let _stored: Credentials | null = null;
+// The encrypted store is consulted only when an env var is absent, so env always
+// wins. It is read again when the file changes: a running server must see a
+// later `login`, but decrypting with a passphrase is slow and routing asks often.
+let _stored: { version: string; creds: Credentials } | null = null;
 function stored(): Credentials {
-  if (_stored === null) _stored = loadStoredCredentials();
-  return _stored;
+  const path = credentialsPath();
+  const file = statSync(path, { throwIfNoEntry: false });
+  const version = `${path}|${file?.mtimeMs}|${file?.size}|${file?.ino}`;
+  if (_stored?.version !== version) {
+    _stored = { version, creds: loadStoredCredentials() };
+  }
+  return _stored.creds;
 }
 
-// A Google provider is a routing candidate only when its credentials are
-// configured. Read process.env live (so tests/sessions that set keys after
-// import are honored) and fall back to the encrypted store.
-export function geminiConfigured(): boolean {
+// A provider is a routing candidate only when its credentials are configured.
+// Read process.env live (so tests/sessions that set keys after import are
+// honored) and fall back to the encrypted store; a blank variable is "not set".
+function configured(key: keyof Credentials): boolean {
   try {
-    return Boolean(process.env.GEMINI_API_KEY ?? stored().GEMINI_API_KEY);
+    return Boolean(process.env[key] || stored()[key]);
   } catch {
     return false;
   }
 }
 
-export function vertexConfigured(): boolean {
-  try {
-    return Boolean(process.env.GCP_PROJECT_ID ?? stored().GCP_PROJECT_ID);
-  } catch {
-    return false;
-  }
-}
+export const geminiConfigured = (): boolean => configured("GEMINI_API_KEY");
+export const vertexConfigured = (): boolean => configured("GCP_PROJECT_ID");
+export const openaiConfigured = (): boolean => configured("OPENAI_API_KEY");
 
-export function openaiConfigured(): boolean {
-  try {
-    return Boolean(process.env.OPENAI_API_KEY ?? stored().OPENAI_API_KEY);
-  } catch {
-    return false;
-  }
+// Keys are printable ASCII. Drop line breaks and invisible characters picked up
+// while copying: they break the request, and fetch's error quotes the key.
+function cleanKey(raw: string | undefined): string | undefined {
+  return raw?.replace(/[^\x21-\x7e]/g, "");
 }
 
 export function requireOpenAIKey(): string {
-  // Read live from process.env (|| so an empty string falls through), then the
-  // encrypted store — mirrors openaiConfigured() and stays honest in tests.
-  const key = process.env.OPENAI_API_KEY || stored().OPENAI_API_KEY;
+  const key = cleanKey(process.env.OPENAI_API_KEY || stored().OPENAI_API_KEY);
   if (!key) {
     throw new Error(
-      "OPENAI_API_KEY is not set. Create one at https://platform.openai.com/api-keys, or run `multimodal-mcp login`.",
+      "OPENAI_API_KEY is not set. Create one at https://platform.openai.com/api-keys.",
     );
   }
   return key;
@@ -100,14 +107,14 @@ export function requireOpenAIKey(): string {
 // OpenAI-compatible base URL (override for Azure/proxies); defaults to OpenAI.
 export function openaiBaseUrl(): string {
   return (
-    process.env.OPENAI_BASE_URL ??
-    env.OPENAI_BASE_URL ??
+    process.env.OPENAI_BASE_URL ||
+    env.OPENAI_BASE_URL ||
     "https://api.openai.com/v1"
   ).replace(/\/+$/, "");
 }
 
 export function requireGeminiKey(): string {
-  const key = env.GEMINI_API_KEY ?? stored().GEMINI_API_KEY;
+  const key = cleanKey(env.GEMINI_API_KEY ?? stored().GEMINI_API_KEY);
   if (!key) {
     throw new Error(
       "GEMINI_API_KEY is not set. Get one at https://aistudio.google.com/app/apikey, or run `multimodal-mcp login`.",
@@ -125,6 +132,9 @@ export function requireVertexConfig(): { project: string; location: string } {
       "GCP_PROJECT_ID is not set. Required for the Vertex backend (with Application Default Credentials). Set it or run `multimodal-mcp login`. See https://cloud.google.com/vertex-ai/docs/start/cloud-environment",
     );
   }
-  const location = env.GCP_LOCATION ?? stored().GCP_LOCATION ?? "global";
-  return { project, location };
+  return { project, location: vertexLocation() };
+}
+
+export function vertexLocation(): string {
+  return env.GCP_LOCATION ?? stored().GCP_LOCATION ?? "global";
 }

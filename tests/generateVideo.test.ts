@@ -55,6 +55,7 @@ describe("generate_video tool", () => {
     );
     expect(result.structuredContent?.provider).toBe("gemini");
     expect(result.content[0]?.text).toContain("C:/tmp/clip-0.mp4");
+    expect(result.structuredContent?.cost_usd).toBe(0.6); // 4 s at $0.15
   });
 
   it("reports when the model returns no video (e.g. safety filter)", async () => {

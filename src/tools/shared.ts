@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
+import { vertexLocation } from "../lib/env.js";
 import { detectImageMimeType } from "../lib/image.js";
+import { isUrl, resolvePath } from "../lib/paths.js";
 import { checkDailyBudget, logUsage } from "../lib/usage.js";
 import {
   type Capability,
@@ -12,10 +13,7 @@ import {
   type Selection,
   selectModel,
 } from "../models/registry.js";
-import type {
-  AnalyzeMediaOptions,
-  GenerateResult,
-} from "../providers/types.js";
+import type { TokenUsage } from "../providers/types.js";
 
 export function errorResult(message: string) {
   return {
@@ -97,6 +95,96 @@ export async function resolveSelection(
   return result;
 }
 
+const tokenCounts = {
+  promptTokens: z.number().optional(),
+  completionTokens: z.number().optional(),
+  thoughtsTokens: z.number().optional(),
+  cachedTokens: z.number().optional(),
+  imageTokens: z.number().optional(),
+};
+
+// Output fields every model-calling tool shares.
+export const usageOutput = {
+  usage: z.object(tokenCounts).optional(),
+  cost_usd: z
+    .number()
+    .optional()
+    .describe("Cost at paid-tier list prices. Absent when unknown."),
+  cost_note: z.string().optional().describe("Why cost_usd is absent."),
+};
+
+export const videoUsageOutput = {
+  ...usageOutput,
+  usage: z
+    .object({
+      ...tokenCounts,
+      videoSeconds: z.number().optional(),
+      videoCount: z.number().optional(),
+    })
+    .optional(),
+};
+
+// Logs a call and returns what it cost: `fields` for structuredContent, and
+// `block`, a second content block so the answer in the first stays as it was.
+export async function recordCall(call: {
+  tool: string;
+  providerId: string;
+  model: ProviderModel;
+  usage?: TokenUsage & { videoSeconds?: number; videoCount?: number };
+  imageCount?: number;
+  imageSize?: string;
+}) {
+  const { tool, providerId, model, usage, imageCount, imageSize } = call;
+  const costUsd = estimateCost(
+    model,
+    { ...usage, imageCount, imageSize },
+    providerId === "vertex" ? vertexLocation() : undefined,
+  );
+  await logUsage({
+    ts: new Date().toISOString(),
+    tool,
+    model: model.id,
+    backend: providerId, // the log's name for the serving provider
+    promptTokens: usage?.promptTokens,
+    completionTokens: usage?.completionTokens,
+    imageCount,
+    videoSeconds: usage?.videoSeconds,
+    videoCount: usage?.videoCount,
+    costUsd,
+  });
+
+  const amount = costUsd?.toFixed(9).replace(/\.?0+$/, "");
+  const note = unknownCostNote(model, usage, imageCount);
+  const tokens =
+    usage?.promptTokens == null
+      ? ""
+      : ` (${usage.promptTokens} input + ${usage.completionTokens ?? "?"} output tokens)`;
+  return {
+    fields: costUsd === undefined ? { cost_note: note } : { cost_usd: costUsd },
+    block: {
+      type: "text" as const,
+      text: `${amount === undefined ? note : `cost_usd: ${amount}`}${tokens}`,
+    },
+  };
+}
+
+function unknownCostNote(
+  model: ProviderModel,
+  usage: (TokenUsage & { videoSeconds?: number }) | undefined,
+  imageCount: number | undefined,
+): string {
+  if (model.price?.perSecond != null && usage?.videoSeconds == null) {
+    return "cost unknown: no clip length was given";
+  }
+  const billedByToken = model.price?.perSecond == null;
+  const counted =
+    usage?.promptTokens != null &&
+    (usage.completionTokens != null || Boolean(imageCount));
+  return billedByToken && !counted
+    ? "cost unknown: the API returned no token counts"
+    : `price unknown for ${model.id}`;
+}
+
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 // Load local image files as base64 inline parts for image-to-image generation.
@@ -106,7 +194,7 @@ export async function loadInlineImages(
 ): Promise<Array<{ data: string; mimeType: string }>> {
   const images: Array<{ data: string; mimeType: string }> = [];
   for (const p of paths) {
-    const filePath = isAbsolute(p) ? p : resolve(p);
+    const filePath = resolvePath(p);
     if (!existsSync(filePath)) {
       throw new Error(`Reference image not found: ${filePath}`);
     }
@@ -144,36 +232,46 @@ export interface MediaAnalysisSpec {
 }
 
 // Shared body for analyze_audio / analyze_image / analyze_video: resolve the
-// path, detect the mime type, pick a provider+model, then hand off.
+// paths and URLs, detect mime types, pick a provider+model, then hand off.
 export async function runMediaAnalysis(
-  rawPath: string,
+  inputs: string[],
   args: MediaAnalysisArgs,
   spec: MediaAnalysisSpec,
 ) {
+  let servedBy = "";
   try {
-    const filePath = isAbsolute(rawPath) ? rawPath : resolve(rawPath);
-    if (!existsSync(filePath)) {
-      return errorResult(`${cap(spec.mediaNoun)} file not found: ${filePath}`);
+    const media: Array<{ filePath: string; mimeType: string }> = [];
+    for (const input of inputs) {
+      const url = isUrl(input);
+      const filePath = url ? input : resolvePath(input);
+      if (!url && !existsSync(filePath)) {
+        return errorResult(
+          `${cap(spec.mediaNoun)} file not found: ${filePath}`,
+        );
+      }
+      const mimeType = args.mime_type ?? spec.detectMime(filePath);
+      if (!mimeType) {
+        return errorResult(
+          `Could not detect ${spec.mediaNoun} mime type from extension${inputs.length > 1 || url ? ` of ${filePath}` : ""}. Supported: ${spec.supportedHint}. Pass mime_type explicitly to override.`,
+        );
+      }
+      media.push({ filePath, mimeType });
     }
-
-    const mimeType = args.mime_type ?? spec.detectMime(filePath);
-    if (!mimeType) {
-      return errorResult(
-        `Could not detect ${spec.mediaNoun} mime type from extension. Supported: ${spec.supportedHint}. Pass mime_type explicitly to override.`,
-      );
-    }
+    const [first, ...more] = media;
+    if (!first) return errorResult(`No ${spec.mediaNoun} given.`);
 
     const selected = await resolveSelection(args, spec.capability);
     if ("error" in selected) return selected.error;
     const { provider, model } = selected;
+    servedBy = provider.id;
 
     const blocked = await budgetGuard();
     if (blocked) return blocked;
 
     const result = await provider.analyzeMedia({
       model: model.id,
-      filePath,
-      mimeType,
+      ...first,
+      more: more.length > 0 ? more : undefined,
       prompt: args.prompt ?? spec.defaultPrompt,
       inlineThresholdBytes: spec.inlineThresholdBytes,
       processingTimeoutMs: spec.processingTimeoutMs,
@@ -181,46 +279,45 @@ export async function runMediaAnalysis(
       maxOutputTokens: args.max_output_tokens,
     });
 
-    await logResult(spec.toolName, provider.id, model, result);
+    const cost = await recordCall({
+      tool: spec.toolName,
+      providerId: provider.id,
+      model,
+      usage: result.usage,
+    });
+
+    if (result.noTextReason) {
+      const failed = errorResult(
+        `Model ${result.model} returned no text (${result.noTextReason}).`,
+      );
+      return { ...failed, content: [...failed.content, cost.block] };
+    }
 
     return {
-      content: [{ type: "text" as const, text: result.text }],
+      content: [{ type: "text" as const, text: result.text }, cost.block],
       structuredContent: {
         text: result.text,
         model: result.model,
         provider: provider.id,
-        mime_type: mimeType,
-        file_path: filePath,
+        mime_type: first.mimeType,
+        file_path: first.filePath,
+        ...(more.length > 0 && {
+          files: media.map((m) => ({
+            file_path: m.filePath,
+            mime_type: m.mimeType,
+          })),
+        }),
         usage: result.usage,
+        ...cost.fields,
       },
     };
   } catch (error) {
+    const context =
+      servedBy && inputs.some(isUrl) ? ` (URL input, ${servedBy} backend)` : "";
     return errorResult(
-      `${spec.toolName} failed: ${error instanceof Error ? error.message : String(error)}`,
+      `${spec.toolName} failed${context}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-}
-
-// One usage record per model-hitting call. The `backend` field holds the
-// serving provider id.
-export async function logResult(
-  tool: string,
-  providerId: string,
-  model: ProviderModel,
-  result: GenerateResult,
-): Promise<void> {
-  await logUsage({
-    ts: new Date().toISOString(),
-    tool,
-    model: result.model,
-    backend: providerId,
-    promptTokens: result.usage?.promptTokens,
-    completionTokens: result.usage?.completionTokens,
-    costUsd: estimateCost(model, {
-      promptTokens: result.usage?.promptTokens,
-      completionTokens: result.usage?.completionTokens,
-    }),
-  });
 }
 
 export interface AnalyzeToolSpec {
@@ -247,7 +344,11 @@ export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
     title: spec.title,
     description: spec.description,
     inputSchema: {
-      [spec.mediaKey]: z.string().min(1).describe(spec.pathDescribe),
+      [spec.mediaKey]: z
+        .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
+        .describe(
+          `${spec.pathDescribe} Or an http(s) URL, which the provider fetches (public only). Pass an array to ask one question about several.`,
+        ),
       prompt: z.string().optional().describe(spec.promptDescribe),
       model: z
         .string()
@@ -272,12 +373,11 @@ export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
       provider: z.string(),
       mime_type: z.string(),
       file_path: z.string(),
-      usage: z
-        .object({
-          promptTokens: z.number().optional(),
-          completionTokens: z.number().optional(),
-        })
-        .optional(),
+      files: z
+        .array(z.object({ file_path: z.string(), mime_type: z.string() }))
+        .optional()
+        .describe("Every input, when more than one was given."),
+      ...usageOutput,
     },
     annotations: {
       title: spec.title,
@@ -289,7 +389,7 @@ export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
   };
 
   const handle = (args: MediaAnalysisArgs & Record<string, unknown>) =>
-    runMediaAnalysis(String(args[spec.mediaKey] ?? ""), args, {
+    runMediaAnalysis([args[spec.mediaKey] ?? ""].flat().map(String), args, {
       toolName: spec.toolName,
       mediaNoun: spec.mediaNoun,
       capability: spec.capability,
@@ -302,5 +402,3 @@ export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
 
   return { config, handle };
 }
-
-export type { AnalyzeMediaOptions };

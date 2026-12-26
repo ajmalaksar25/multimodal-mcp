@@ -2,15 +2,15 @@
 
 Google's multimodal models (Gemini AI Studio **and** Vertex AI) as an **MCP server** and a **CLI**. Give Claude Code — or any agent that can't see images or generate them — the ability to read images, audio, and video and to create high-quality images with the Nano Banana / Gemini image models.
 
-> Tools: `list_models`, `generate_text`, `analyze_audio`, `analyze_image`, `analyze_video`, `generate_image`, `get_usage_stats` — on both the Gemini and Vertex backends. See [Roadmap](#roadmap).
+> Tools: `list_models`, `generate_text`, `analyze_audio`, `analyze_image`, `analyze_video`, `generate_image`, `generate_video`, `get_usage_stats` — on Gemini, Vertex AI and OpenAI. See [Roadmap](#roadmap).
 
 ## Why
 
-Coding agents are great at text but often can't *see* a screenshot, read a design, or produce an image asset. Point them at this MCP and they can: describe/transcribe local media, OCR a screenshot, critique a design, and generate or edit images (text-to-image and image-to-image) — all through a small, typed tool surface. The same thing is available as a CLI for your own terminal.
+Coding agents are great at text but often can't *see* a screenshot, read a design, or produce an image asset. Point them at this MCP and they can: describe/transcribe media from disk, a URL or YouTube, OCR a screenshot, critique a design, and generate or edit images (text-to-image and image-to-image) — all through a small, typed tool surface. The same thing is available as a CLI for your own terminal.
 
 ## Install
 
-From npm (once published):
+From npm:
 
 ```bash
 npm install -g @ajmalaksar/multimodal-mcp   # or: pnpm add -g
@@ -62,23 +62,38 @@ cp .env.example .env.local   # then fill in GEMINI_API_KEY (gemini) or GCP_PROJE
 
 > **Trust boundary:** the analyze tools read, and `generate_image` writes to, any path the server's OS user can access — `output_dir` and `input_images` are **not** sandboxed. Run the server as a user with appropriately scoped permissions and treat tool arguments from untrusted callers accordingly.
 
-## Use from Claude Code
+## Use from an MCP client
 
-Add to your MCP config (`~/.claude/mcp.json` or a project `.mcp.json`):
+These use the credentials saved by `setup` or `login`. To pass a key instead, add `--env GEMINI_API_KEY=...` before the `--`, or an `env` block in JSON. If you used a passphrase, pass `MULTIMODAL_MCP_PASSPHRASE` the same way. Restart the client after changing a saved key.
+
+**Claude Code**, for all your projects:
+
+```bash
+claude mcp add --scope user multimodal -- npx -y @ajmalaksar/multimodal-mcp serve
+```
+
+For one project, use `--scope project`, which writes the project's `.mcp.json`.
+
+**Codex** (saved in `~/.codex/config.toml`):
+
+```bash
+codex mcp add multimodal -- npx -y @ajmalaksar/multimodal-mcp serve
+```
+
+**Apps that take `mcpServers` JSON**, such as Claude Desktop (`claude_desktop_config.json`) or a project `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
     "multimodal": {
-      "command": "multimodal-mcp",
-      "args": ["serve"],
-      "env": { "GEMINI_API_KEY": "..." }
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/@ajmalaksar/multimodal-mcp/dist/cli.js", "serve"]
     }
   }
 }
 ```
 
-From a source checkout, use `"command": "node"`, `"args": ["/path/to/multimodal-mcp/dist/server.js"]`. If you ran `multimodal-mcp login`, drop the `env` block (set `MULTIMODAL_MCP_PASSPHRASE` there instead if you used a passphrase).
+An app started from the Dock or the Start menu may not have your shell's `PATH`, so give it absolute paths. After `npm install -g @ajmalaksar/multimodal-mcp`, `command -v node` (Windows: `where node`) prints the first one, and `npm root -g` prints the folder that holds `@ajmalaksar`. In JSON, write Windows paths with `\\` or `/`. From a source checkout, point at its `dist/cli.js`.
 
 ## CLI
 
@@ -88,43 +103,70 @@ multimodal-mcp doctor           # show configured creds + test connectivity
 multimodal-mcp models [--capability c] [--provider p] [--include-paid] [--json]
 multimodal-mcp text "explain this error" [--model m] [--backend gemini|vertex]
 multimodal-mcp analyze ./screenshot.png [--prompt "what's broken?"] [--backend …]
+multimodal-mcp analyze before.png after.png --prompt "what changed?"       # several files
+multimodal-mcp analyze "https://youtu.be/VIDEO_ID" --prompt "summarize"
 multimodal-mcp generate "a red bicycle, studio lighting" --out ./assets --aspect 16:9
 multimodal-mcp generate "make the sky purple" --ref ./photo.png            # image-to-image
-multimodal-mcp generate "logo, transparent bg" --model nano-banana-pro-preview --confirm-paid
+multimodal-mcp generate "logo, transparent bg" --model gemini-3-pro-image --confirm-paid
+multimodal-mcp video "waves at dusk" --duration 4 --confirm-paid           # Veo; takes minutes
 multimodal-mcp stats [--since 2026-06-01] [--until 2026-06-30] [--by-day] [--json]
 multimodal-mcp dashboard --open                            # live usage web UI on localhost
 multimodal-mcp serve            # run the MCP server over stdio
 multimodal-mcp login | logout   # manage stored credentials
 ```
 
-`analyze` picks image/audio/video by file extension. `generate` saves files and prints their absolute paths. Repeat `--ref` to pass multiple reference images. `stats` summarizes local usage.
+`analyze` picks image/audio/video by the first file's extension (a YouTube link is video). `generate` saves files and prints their absolute paths. Repeat `--ref` to pass multiple reference images. `stats` summarizes local usage.
 
 ## Tools
 
 | Tool | Purpose |
 |---|---|
-| `list_models` | List models in the registry, filterable by `capability`, `provider`, `include_paid`. |
-| `generate_text` | Generate text from a Gemini model. Defaults to a cheap text-capable model; accepts `model`, `system`, `temperature`, `max_output_tokens`, `backend`. |
-| `analyze_audio` | Transcribe or analyze a local audio file (mp3, ogg, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline; larger upload via the Gemini Files API and are polled until `ACTIVE`. Override the default transcription prompt as needed. |
-| `analyze_image` | Describe or analyze a local image (jpg, png, webp, gif, heic, heif). Default prompt is a thorough description; override for OCR, design critique, screenshot debugging, chart reading, etc. |
-| `analyze_video` | Describe or analyze a local video (mp4, mov, webm, mpeg, avi, wmv, flv, 3gp), with a 15-min processing-poll timeout. Default prompt is a scene-by-scene description with `[MM:SS]` timestamps + summary. |
-| `generate_image` | Generate or edit images (Nano Banana family). Text-to-image by default; pass `input_images` for image-to-image editing/composition, plus optional `aspect_ratio` / `image_size` (best on the Pro models). Cheap default `gemini-2.5-flash-image`; paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
+| `list_models` | List the models each connected provider offers now, filterable by `capability`, `provider`, `include_paid`. |
+| `generate_text` | Generate text. Defaults to a cheap text-capable model; accepts `model`, `system`, `temperature`, `max_output_tokens`, `provider`. |
+| `analyze_audio` | Transcribe or analyze audio (mp3, ogg, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline; larger ones go through the Gemini Files API, which Vertex AI doesn't have, and are deleted from it after the answer. Override the default transcription prompt as needed. |
+| `analyze_image` | Describe or analyze images (jpg, png, webp, gif, heic, heif). Default prompt is a thorough description; override for OCR, design critique, screenshot debugging, chart reading, etc. |
+| `analyze_video` | Describe or analyze video (mp4, mov, webm, mpeg, avi, wmv, flv, 3gp), with a 15-min processing-poll timeout. Default prompt is a scene-by-scene description with `[MM:SS]` timestamps + summary. |
+| `generate_image` | Generate or edit images (Nano Banana family). Text-to-image by default; pass `input_images` for image-to-image editing/composition, plus optional `aspect_ratio` / `image_size` (best on the Pro models). Cheap default `gemini-3.1-flash-lite-image`: it makes 1K images and, on Vertex AI, needs the `global` location. Paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
+| `generate_video` | Generate a video with Veo from a prompt and an optional first-frame image. The call lasts until the video is ready (30 seconds to several minutes). Always paid, so it needs `confirm_paid: true`. Saves to `~/.multimodal-mcp/videos/` (or `output_dir`). |
 | `get_usage_stats` | Summarize locally-logged usage — call counts, token totals, and estimated cost (paid-tier rates) grouped by model, tool, and backend. Optional `since` / `until` ISO date filters. Reads `~/.multimodal-mcp/usage.jsonl`. |
 
-Every model-invoking tool also accepts a `backend` arg (`gemini` or `vertex`), and logs one usage record per call (see [Usage analytics](#usage-analytics)). Transient Gemini overloads (`503 UNAVAILABLE` / `429`) are retried automatically with exponential backoff.
+### Files, URLs and YouTube
 
-## Backends
+`image`, `audio` and `video` take a local path, an http(s) URL or a YouTube link, or an array of them to ask one question about several:
 
-Each tool runs against one of two Google backends, chosen per call with `backend` or globally via `MULTIMODAL_GOOGLE_BACKEND`:
+```jsonc
+analyze_image { "image": ["/abs/before.png", "https://example.com/after.png"], "prompt": "What changed?" }
+analyze_video { "video": "https://www.youtube.com/watch?v=VIDEO_ID" }
+```
+
+URLs are passed to the provider, which fetches them; nothing is downloaded on your machine. The type comes from the extension in the URL's path, so pass `mime_type` for a URL without one (`mime_type` applies to every file in the call). Google's limits, as documented on 2026-12-26 (the API's own error is returned when one is hit):
+
+| | Gemini (AI Studio) | Vertex AI |
+|---|---|---|
+| http(s) URL | public or signed, up to 15 MB per file ([docs](https://ai.google.dev/gemini-api/docs/file-input-methods)) | public, up to 15 MiB per file ([docs](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/multimodal/video-understanding)) |
+| YouTube | public videos only (preview); 10 per request; free tier 8 hours a day ([docs](https://ai.google.dev/gemini-api/docs/video-understanding)) | public or your own; 1 per request |
+
+Local files share the 18 MB inline allowance; the rest go through the Files API (AI Studio only).
+
+### Cost of each call
+
+The generate and analyze tools return `cost_usd` and the token counts in `structuredContent`, plus a second content block such as `cost_usd: 0.000442 (1000 input + 100 output tokens)`; the answer stays in the first block. The CLI prints the answer to stdout and the cost line to stderr. It is computed from the token counts the API returns and the price tables in [`src/providers/google.ts`](./src/providers/google.ts) and [`openai.ts`](./src/providers/openai.ts) (paid Standard tier list prices; on the free tier you pay nothing). When a model or price isn't in the table, `cost_usd` is left out and `cost_note` says the price is unknown.
+
+Every model-invoking tool also accepts a `provider` arg (`gemini`, `vertex` or `openai`; `backend` is its older name), and logs one usage record per call (see [Usage analytics](#usage-analytics)). Transient Gemini overloads (`503 UNAVAILABLE` / `429`) are retried automatically with exponential backoff.
+
+## Providers
+
+Each call runs on one provider, chosen with `provider` or with a qualified model id such as `openai:gpt-image-1`. The default is the Google backend in `MULTIMODAL_GOOGLE_BACKEND`; set `MULTIMODAL_DEFAULT_PROVIDER` to use another. When two connected providers serve the same model id, the call returns an error that lists the qualified ids:
 
 - **`gemini`** (default) — Google AI Studio, authenticated with `GEMINI_API_KEY`.
 - **`vertex`** — Vertex AI on Google Cloud, using `GCP_PROJECT_ID` (+ optional `GCP_LOCATION`, default `global`) and Application Default Credentials (`gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` pointing at a service-account JSON).
+- **`openai`** — text, image analysis and image generation, authenticated with `OPENAI_API_KEY`.
 
 The same Gemini model ids work on both; choose `vertex` to bill and quota through your Google Cloud project.
 
 ## Usage analytics
 
-Every model-invoking call appends one JSON line to `~/.multimodal-mcp/usage.jsonl` — timestamp, tool, model, backend, token counts, and an estimated cost (at paid-tier rates; absent for models with no published price). No prompt text, file paths, or credentials are ever recorded. View it with `multimodal-mcp stats` (or the `get_usage_stats` tool):
+Every model-invoking call appends one JSON line to `~/.multimodal-mcp/usage.jsonl` — timestamp, tool, model, backend, token counts (thinking tokens count as output), and the cost at paid-tier rates (absent when the price is unknown). No prompt text, file paths, or credentials are ever recorded. View it with `multimodal-mcp stats` (or the `get_usage_stats` tool):
 
 ```bash
 multimodal-mcp stats                          # totals + per-model / per-tool / per-backend
@@ -135,7 +177,7 @@ multimodal-mcp dashboard --open                # live web UI (localhost, auto-re
 
 `dashboard` serves a single self-contained page (no framework/build/CDN — just `node:http`) on `127.0.0.1` that visualizes the same data over time; it stays up until Ctrl+C.
 
-Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only and safe to delete at any time to reset stats. Costs are estimates only — see the per-model prices in `src/models/registry.ts` (also shown in `multimodal-mcp models`).
+Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only and safe to delete at any time to reset stats. Costs are estimates only — see the per-model prices in `src/providers/google.ts` and `openai.ts` (also shown in `multimodal-mcp models`).
 
 **Budget guard:** set `DAILY_BUDGET_USD` and any model-invoking tool/CLI call is refused once today's estimated spend (UTC) reaches it — a lightweight cap built on the same cost estimates. Unset by default (no limit).
 
@@ -147,6 +189,9 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | `GCP_PROJECT_ID` | vertex | Your Google Cloud project id |
 | `GCP_LOCATION` | vertex | Region; defaults to `global` |
 | `GOOGLE_APPLICATION_CREDENTIALS` | vertex | Service-account JSON path, or use `gcloud auth application-default login` |
+| `OPENAI_API_KEY` | openai | https://platform.openai.com/api-keys |
+| `OPENAI_BASE_URL` | openai | Another OpenAI-compatible address (optional) |
+| `MULTIMODAL_DEFAULT_PROVIDER` | — | Default provider: `gemini`, `vertex` or `openai` |
 | `MULTIMODAL_GOOGLE_BACKEND` | both | Default backend: `gemini` (default) or `vertex` |
 | `MULTIMODAL_MCP_PASSPHRASE` | both | Passphrase to encrypt/decrypt the stored credentials (optional) |
 | `MULTIMODAL_MCP_HOME` | both | Config dir for credentials + usage log (default `~/.multimodal-mcp`) |
@@ -162,7 +207,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | M1a | `analyze_audio` (inline + Files API for large files) | ✓ |
 | M1b | `analyze_image` (inline + Files API for large files) | ✓ |
 | M1c | `analyze_video` (sync, short clips, Files API for long ones) | ✓ |
-| M2 | Async job runner + long video / YouTube analysis | |
+| M2 | Async job runner + long video | |
 | M3 | `generate_image` (Nano Banana family) + paid-gating | ✓ |
 | M3+ | image-to-image / reference (`input_images`), aspect ratio & size | ✓ |
 | M3+ | budget enforcement (`DAILY_BUDGET_USD`) | ✓ |
@@ -171,7 +216,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | M5 | OpenRouter as a provider | |
 | M6− | Usage logging + `stats` CLI / `get_usage_stats` tool + budget guard + web `dashboard` | ✓ |
 | M6 | Ink TUI (`config`, `models`, `jobs`, `usage`) | |
-| M7 | Public release (npm) | |
+| M7 | Public release (npm) | ✓ |
 
 ## Development
 

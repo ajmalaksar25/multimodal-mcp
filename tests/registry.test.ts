@@ -9,11 +9,12 @@ import {
   priceLabel,
   selectModel,
 } from "../src/models/registry.js";
+import { GoogleProvider } from "../src/providers/google.js";
 
 const flash: ProviderModel = {
-  id: "gemini-2.5-flash",
+  id: "gemini-3.5-flash-lite",
   provider: "gemini",
-  displayName: "Gemini 2.5 Flash",
+  displayName: "Gemini 3.5 Flash-Lite",
   capabilities: ["text"],
   costTier: "cheap",
   price: { per1MInput: 0.3, per1MOutput: 2.5, source: "overlay" },
@@ -46,7 +47,7 @@ describe("listModels (offline, gemini connected)", () => {
     const models = await listModels();
     expect(models.length).toBeGreaterThan(0);
     expect(models.every((m) => m.provider === "gemini")).toBe(true);
-    expect(models.map((m) => m.id)).toContain("gemini-2.5-flash");
+    expect(models.map((m) => m.id)).toContain("gemini-3.5-flash-lite");
   });
 
   it("filters by capability", async () => {
@@ -77,28 +78,30 @@ describe("selectModel routing", () => {
 
   it("picks a cheap default model for a capability", async () => {
     const text = await selectModel({ capability: "text" });
-    expect("model" in text && text.model.id).toBe("gemini-2.5-flash");
+    expect("model" in text && text.model.id).toBe("gemini-3.5-flash-lite");
     const image = await selectModel({ capability: "image_generation" });
-    expect("model" in image && image.model.id).toBe("gemini-2.5-flash-image");
+    expect("model" in image && image.model.id).toBe(
+      "gemini-3.1-flash-lite-image",
+    );
     expect("model" in image && image.provider.id).toBe("gemini");
   });
 
   it("resolves an unqualified id served by the one connected provider", async () => {
     const sel = await selectModel({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
       capability: "text",
     });
     expect("model" in sel && sel.provider.id).toBe("gemini");
-    expect("model" in sel && sel.model.id).toBe("gemini-2.5-flash");
+    expect("model" in sel && sel.model.id).toBe("gemini-3.5-flash-lite");
   });
 
   it("routes a provider-qualified id deterministically", async () => {
     const sel = await selectModel({
-      model: "gemini:gemini-2.5-flash",
+      model: "gemini:gemini-3.5-flash-lite",
       capability: "text",
     });
     expect("model" in sel && sel.provider.id).toBe("gemini");
-    expect("model" in sel && sel.model.id).toBe("gemini-2.5-flash");
+    expect("model" in sel && sel.model.id).toBe("gemini-3.5-flash-lite");
   });
 
   it("passes an unrecognized id through to the default provider", async () => {
@@ -112,18 +115,18 @@ describe("selectModel routing", () => {
   });
 
   it("errors (Q1) on an unqualified id served by 2+ connected providers", async () => {
-    // Connect vertex too: now both gemini and vertex serve gemini-2.5-flash.
+    // Connect vertex too: now both gemini and vertex serve gemini-3.5-flash-lite.
     process.env.GCP_PROJECT_ID = "test-proj";
     clearModelCache();
     const sel = await selectModel({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
       capability: "text",
     });
     expect("error" in sel).toBe(true);
     if ("error" in sel) {
       expect(sel.error).toMatch(/multiple connected providers/i);
-      expect(sel.error).toContain("gemini:gemini-2.5-flash");
-      expect(sel.error).toContain("vertex:gemini-2.5-flash");
+      expect(sel.error).toContain("gemini:gemini-3.5-flash-lite");
+      expect(sel.error).toContain("vertex:gemini-3.5-flash-lite");
     }
   });
 
@@ -131,7 +134,7 @@ describe("selectModel routing", () => {
     process.env.GCP_PROJECT_ID = "test-proj";
     clearModelCache();
     const sel = await selectModel({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
       provider: "vertex",
       capability: "text",
     });
@@ -168,6 +171,7 @@ describe("estimateCost", () => {
 
   it("ignores output tokens when per-image pricing applies", () => {
     const cost = estimateCost(flashImage, {
+      promptTokens: 0,
       imageCount: 1,
       completionTokens: 1290,
     });
@@ -228,6 +232,10 @@ describe("estimateCost (video units)", () => {
     expect(estimateCost(perSecond, { videoSeconds: 8 })).toBeCloseTo(4, 6);
   });
 
+  it("is unknown without the clip length", () => {
+    expect(estimateCost(perSecond, { videoCount: 1 })).toBeUndefined();
+  });
+
   it("prices video per clip", () => {
     expect(estimateCost(perClip, { videoCount: 2 })).toBeCloseTo(4, 6);
   });
@@ -276,5 +284,49 @@ describe("defaultProviderId", () => {
   it("ignores an unknown MULTIMODAL_DEFAULT_PROVIDER", () => {
     process.env.MULTIMODAL_DEFAULT_PROVIDER = "bogus-provider";
     expect(defaultProviderId()).toBe("gemini");
+  });
+});
+
+describe("current Google models and prices", () => {
+  const google = new GoogleProvider("gemini", "gemini");
+
+  it("offers no model id that Google has shut down", async () => {
+    // https://ai.google.dev/gemini-api/docs/deprecations and the Vertex AI
+    // model-versions page, 2026-12-26.
+    const ids = (await listModels()).map((m) => m.id);
+    expect(ids).not.toContain("gemini-2.5-flash");
+    expect(ids).not.toContain("gemini-2.5-pro");
+    expect(ids).not.toContain("gemini-3-pro-image-preview");
+    expect(google.defaultModelId("text")).toBe("gemini-3.5-flash-lite");
+    expect(google.defaultModelId("image_generation")).toBe(
+      "gemini-3.1-flash-lite-image",
+    );
+  });
+
+  it("prices a retired id as the model Google serves for it", async () => {
+    const usage = { promptTokens: 1_000_000, completionTokens: 1_000_000 };
+    const retired = await selectModel({
+      model: "gemini-2.5-pro",
+      capability: "text",
+    });
+    if ("error" in retired) throw new Error(retired.error);
+    expect(retired.model.id).toBe("gemini-2.5-pro");
+    const cost = estimateCost(retired.model, usage);
+    expect(cost).toBeDefined();
+    expect(cost).toBe(
+      estimateCost(google.knownModel("gemini-3.8-flash"), usage),
+    );
+  });
+
+  it("prices 4K images at the 4K rate", () => {
+    const cost = (imageSize?: string) =>
+      estimateCost(google.knownModel("gemini-3-pro-image"), {
+        promptTokens: 0,
+        imageCount: 1,
+        imageSize,
+      });
+    expect(cost("4K")).toBe(0.24);
+    expect(cost("2K")).toBe(0.134);
+    expect(cost()).toBe(0.134);
   });
 });

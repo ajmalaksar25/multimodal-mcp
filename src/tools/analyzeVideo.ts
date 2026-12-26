@@ -14,7 +14,7 @@ const { config, handle } = makeAnalyzeTool({
   supportedHint: "mp4, mov, webm, mpeg, avi, wmv, flv, 3gp",
   mimeExample: "video/mp4",
   description:
-    "Describe or analyze a local video file (mp4, mov, webm, mpeg, avi, wmv, flv, 3gp) via Gemini. Files <=18 MB are sent inline; larger files are uploaded via the Gemini Files API and polled until ACTIVE (timeout 15 min — videos transcode/index slowly). Default prompt produces a scene-by-scene description with timestamps + summary.",
+    "Describe or analyze a video (local path or URL, YouTube links included; several at once as an array; mp4, mov, webm, mpeg, avi, wmv, flv, 3gp) via Gemini. Files <=18 MB are sent inline; larger files are uploaded via the Gemini Files API and polled until ACTIVE (timeout 15 min — videos transcode/index slowly). Default prompt produces a scene-by-scene description with timestamps + summary.",
   pathDescribe:
     "Absolute path to a local video file. Supported: mp4, mov, webm, mpeg, avi, wmv, flv, 3gp.",
   promptDescribe:

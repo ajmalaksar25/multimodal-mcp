@@ -19,6 +19,7 @@ export type {
   CostTier,
   ModelPrice,
   ProviderModel,
+  UsageCounts,
 } from "./model.js";
 export {
   effectiveCostTier,
@@ -161,15 +162,18 @@ function splitQualified(id: string): { providerId?: string; nativeId: string } {
   return { nativeId: id };
 }
 
-// A model id we don't recognize: pass it through to the chosen provider, which
-// validates it server-side. Cost is unknown, so paid generation stays gated.
-function unknownModel(providerId: string, id: string): ProviderModel {
-  return {
-    id,
-    provider: providerId,
-    displayName: id,
-    capabilities: [],
-  };
+// A model id the provider doesn't list: use what the provider knows about it,
+// or pass it through for the API to validate. In that case the cost is unknown,
+// so paid generation stays gated.
+function unlistedModel(provider: Provider, id: string): ProviderModel {
+  return (
+    provider.knownModel?.(id) ?? {
+      id,
+      provider: provider.id,
+      displayName: id,
+      capabilities: [],
+    }
+  );
 }
 
 function pickCapable(
@@ -251,7 +255,7 @@ async function selectNamed(
     }
     const models = await modelsForProvider(p);
     const model =
-      models.find((m) => m.id === nativeId) ?? unknownModel(p.id, nativeId);
+      models.find((m) => m.id === nativeId) ?? unlistedModel(p, nativeId);
     return { provider: p, model };
   }
 
@@ -267,7 +271,7 @@ async function selectNamed(
     }
     const models = await modelsForProvider(p);
     const model =
-      models.find((m) => m.id === modelArg) ?? unknownModel(p.id, modelArg);
+      models.find((m) => m.id === modelArg) ?? unlistedModel(p, modelArg);
     return { provider: p, model };
   }
 
@@ -293,7 +297,7 @@ async function selectNamed(
   const fallback =
     providers.find((p) => p.id === defaultProviderId()) ?? providers[0];
   if (!fallback) return { error: noProvidersError() };
-  return { provider: fallback, model: unknownModel(fallback.id, modelArg) };
+  return { provider: fallback, model: unlistedModel(fallback, modelArg) };
 }
 
 function providerList(providers: Provider[]): string {
@@ -301,5 +305,5 @@ function providerList(providers: Provider[]): string {
 }
 
 function noProvidersError(): string {
-  return "No providers configured. Set GEMINI_API_KEY (or GCP_PROJECT_ID for Vertex), or run `multimodal-mcp setup`.";
+  return "No providers configured. Set GEMINI_API_KEY (or GCP_PROJECT_ID for Vertex, or OPENAI_API_KEY), or run `multimodal-mcp setup`.";
 }

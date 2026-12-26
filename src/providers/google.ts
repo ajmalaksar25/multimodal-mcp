@@ -1,6 +1,6 @@
 import type { Model } from "@google/genai";
 import { isOffline } from "../lib/env.js";
-import type { Capability, ProviderModel } from "../models/model.js";
+import type { Capability, ModelPrice, ProviderModel } from "../models/model.js";
 import {
   type Backend,
   analyzeMedia as geminiAnalyzeMedia,
@@ -28,6 +28,12 @@ import type {
 // "nano-banana-pro-preview"). It is intentionally small: a maintained price
 // overlay, not a model registry. When discovery fails (or offline mode), it
 // also serves as the static seed so the surface never goes dark.
+//
+// Token and image prices: USD, paid Standard tier, read 2026-12-26 from
+// https://ai.google.dev/gemini-api/docs/pricing (Vertex AI:
+// https://cloud.google.com/vertex-ai/generative-ai/pricing). Every model here
+// charges one input rate for text, images, video and audio, and none has a
+// long-prompt tier it can reach.
 interface CatalogEntry {
   id: string;
   displayName?: string;
@@ -35,47 +41,82 @@ interface CatalogEntry {
   capabilities?: Capability[];
   costTier?: ProviderModel["costTier"];
   contextWindow?: number;
-  price?: ProviderModel["price"];
+  price?: ModelPrice;
+  // Prices that apply until a date, in place of the ones in `price`.
+  introductory?: { until: string; price: Partial<ModelPrice> };
 }
+
+const UNDERSTANDING: Capability[] = [
+  "text",
+  "image_understanding",
+  "video_understanding",
+  "audio_understanding",
+];
 
 const GEMINI_CATALOG: CatalogEntry[] = [
   {
-    id: "gemini-2.5-flash",
-    displayName: "Gemini 2.5 Flash",
+    id: "gemini-3.5-flash-lite",
+    displayName: "Gemini 3.5 Flash-Lite",
     description: "Fast, cheap multimodal default.",
-    capabilities: [
-      "text",
-      "image_understanding",
-      "video_understanding",
-      "audio_understanding",
-    ],
+    capabilities: UNDERSTANDING,
     costTier: "cheap",
     contextWindow: 1_000_000,
-    price: { per1MInput: 0.3, per1MOutput: 2.5, source: "overlay" },
+    price: {
+      per1MInput: 0.3,
+      per1MCachedInput: 0.03,
+      per1MOutput: 2.5,
+      vertexRegionalRate: 1.1,
+      source: "overlay",
+    },
   },
   {
-    id: "gemini-2.5-pro",
-    displayName: "Gemini 2.5 Pro",
-    description: "Higher quality reasoning, longer context.",
-    capabilities: [
-      "text",
-      "image_understanding",
-      "video_understanding",
-      "audio_understanding",
-    ],
+    id: "gemini-3.8-flash",
+    displayName: "Gemini 3.8 Flash",
+    description: "Higher quality reasoning.",
+    capabilities: UNDERSTANDING,
     costTier: "paid",
-    contextWindow: 2_000_000,
-    // Base tier (prompts <=200k tokens); higher above that.
-    price: { per1MInput: 1.25, per1MOutput: 10, source: "overlay" },
+    contextWindow: 1_000_000,
+    price: {
+      per1MInput: 1.5,
+      per1MCachedInput: 0.15,
+      per1MOutput: 7.5,
+      vertexRegionalRate: 1.1,
+      source: "overlay",
+    },
+    introductory: {
+      until: "2027-01-01T00:00:00Z",
+      price: { per1MInput: 0.75, per1MCachedInput: 0.075, per1MOutput: 3.75 },
+    },
+  },
+  {
+    id: "gemini-3.1-flash-lite-image",
+    displayName: "Gemini 3.1 Flash-Lite Image (Nano Banana 2 Lite)",
+    description:
+      "Default image-generation model; cheap, fast text-to-image and edits at 1K. On Vertex AI it is served only from the global location.",
+    capabilities: ["image_generation"],
+    costTier: "cheap",
+    price: {
+      per1MInput: 0.25,
+      per1MOutput: 1.5,
+      per1MImageOutput: 30,
+      perImage: 0.0336,
+      source: "overlay",
+    },
   },
   {
     id: "gemini-2.5-flash-image",
     displayName: "Gemini 2.5 Flash Image (Nano Banana)",
     description:
-      "Default image-generation model; cheap text-to-image and edits.",
+      "Google shuts it down on 2027-03-15; use gemini-3.1-flash-lite-image.",
     capabilities: ["image_generation"],
     costTier: "cheap",
-    price: { per1MInput: 0.3, perImage: 0.039, source: "overlay" },
+    price: {
+      per1MInput: 0.3,
+      per1MOutput: 2.5,
+      per1MImageOutput: 30,
+      perImage: 0.039,
+      source: "overlay",
+    },
   },
   {
     id: "nano-banana-pro-preview",
@@ -88,14 +129,20 @@ const GEMINI_CATALOG: CatalogEntry[] = [
     // reported as unknown rather than guessed.
   },
   {
-    id: "gemini-3-pro-image-preview",
-    displayName: "Gemini 3 Pro Image (preview)",
+    id: "gemini-3-pro-image",
+    displayName: "Gemini 3 Pro Image (Nano Banana Pro)",
     description:
-      "Gemini 3 Pro image generation; preview, paid tier. Requires confirm_paid: true.",
+      "Gemini 3 Pro image generation; paid tier. Requires confirm_paid: true.",
     capabilities: ["image_generation"],
     costTier: "paid",
-    // Per-image price for 1K/2K output; 4K is ~$0.24.
-    price: { per1MInput: 2, perImage: 0.134, source: "overlay" },
+    price: {
+      per1MInput: 2,
+      per1MOutput: 12,
+      per1MImageOutput: 120,
+      perImage: 0.134, // 1K and 2K
+      perImage4K: 0.24,
+      source: "overlay",
+    },
   },
   {
     id: "veo-3.1-generate-preview",
@@ -129,15 +176,35 @@ const GEMINI_CATALOG: CatalogEntry[] = [
 
 const CATALOG_BY_ID = new Map(GEMINI_CATALOG.map((e) => [e.id, e]));
 
+// Retired ids that AI Studio still accepts, but serves with (and bills as) the
+// replacement. Vertex AI rejects them.
+const REPLACED_BY: Record<string, string> = {
+  "gemini-2.5-flash": "gemini-3.5-flash-lite",
+  "gemini-2.5-pro": "gemini-3.8-flash",
+};
+
+function catalogEntry(id: string): CatalogEntry | undefined {
+  return CATALOG_BY_ID.get(REPLACED_BY[id] ?? id);
+}
+
+// The price that applies today.
+function currentPrice(entry?: CatalogEntry): ModelPrice | undefined {
+  if (!entry?.price) return undefined;
+  const intro = entry.introductory;
+  return intro && Date.now() < Date.parse(intro.until)
+    ? { ...entry.price, ...intro.price }
+    : entry.price;
+}
+
 // Curated default model per capability — used only when the caller names no
 // model. Not a routing rule and not the model list; just a sensible default the
 // agent can always override.
 const GEMINI_DEFAULTS: Partial<Record<Capability, string>> = {
-  text: "gemini-2.5-flash",
-  image_understanding: "gemini-2.5-flash",
-  video_understanding: "gemini-2.5-flash",
-  audio_understanding: "gemini-2.5-flash",
-  image_generation: "gemini-2.5-flash-image",
+  text: "gemini-3.5-flash-lite",
+  image_understanding: "gemini-3.5-flash-lite",
+  video_understanding: "gemini-3.5-flash-lite",
+  audio_understanding: "gemini-3.5-flash-lite",
+  image_generation: "gemini-3.1-flash-lite-image",
   video_generation: "veo-3.1-fast-generate-preview",
 };
 
@@ -171,7 +238,7 @@ function fromCatalog(entry: CatalogEntry, providerId: string): ProviderModel {
       entry.capabilities ?? inferCapabilities(entry.id, entry.displayName),
     contextWindow: entry.contextWindow,
     costTier: entry.costTier,
-    price: entry.price,
+    price: currentPrice(entry),
   };
 }
 
@@ -179,7 +246,7 @@ function fromCatalog(entry: CatalogEntry, providerId: string): ProviderModel {
 // tier, capability corrections) on top of the inferred card.
 function fromLive(m: Model, providerId: string): ProviderModel {
   const id = (m.name ?? "").replace(/^models\//, "");
-  const overlay = CATALOG_BY_ID.get(id);
+  const overlay = catalogEntry(id);
   return {
     id,
     provider: providerId,
@@ -188,7 +255,7 @@ function fromLive(m: Model, providerId: string): ProviderModel {
     capabilities: overlay?.capabilities ?? inferCapabilities(id, m.displayName),
     contextWindow: m.inputTokenLimit ?? overlay?.contextWindow,
     costTier: overlay?.costTier,
-    price: overlay?.price,
+    price: currentPrice(overlay),
   };
 }
 
@@ -221,6 +288,13 @@ export class GoogleProvider implements Provider {
 
   defaultModelId(capability: Capability): string | undefined {
     return GEMINI_DEFAULTS[capability];
+  }
+
+  knownModel(id: string): ProviderModel | undefined {
+    const entry = catalogEntry(id);
+    if (!entry) return undefined;
+    const model = fromCatalog(entry, this.id);
+    return entry.id === id ? model : { ...model, id, displayName: id };
   }
 
   validate(): Promise<void> {

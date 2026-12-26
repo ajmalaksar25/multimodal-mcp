@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isOffline, openaiBaseUrl, requireOpenAIKey } from "../lib/env.js";
+import { isUrl } from "../lib/paths.js";
 import type { Capability, ProviderModel } from "../models/model.js";
 import type {
   AnalyzeMediaOptions,
@@ -188,17 +189,20 @@ export class OpenAIProvider implements Provider {
   async analyzeMedia(opts: AnalyzeMediaOptions): Promise<GenerateResult> {
     // Only image understanding (vision) is exposed for OpenAI; audio/video
     // aren't advertised as capabilities, so they never route here.
-    const bytes = await readFile(opts.filePath);
-    const dataUrl = `data:${opts.mimeType};base64,${bytes.toString("base64")}`;
+    const images: object[] = [];
+    for (const { filePath, mimeType } of [opts, ...(opts.more ?? [])]) {
+      // OpenAI fetches URLs itself; nothing is downloaded here.
+      const url = isUrl(filePath)
+        ? filePath
+        : `data:${mimeType};base64,${(await readFile(filePath)).toString("base64")}`;
+      images.push({ type: "image_url", image_url: { url } });
+    }
     const json = await this.postJson<ChatResponse>("/chat/completions", {
       model: opts.model,
       messages: [
         {
           role: "user",
-          content: [
-            { type: "text", text: opts.prompt },
-            { type: "image_url", image_url: { url: dataUrl } },
-          ],
+          content: [{ type: "text", text: opts.prompt }, ...images],
         },
       ],
       temperature: opts.temperature,
@@ -284,9 +288,16 @@ export class OpenAIProvider implements Provider {
   }
 
   private shapeChat(json: ChatResponse, model: string): GenerateResult {
+    const choice = json.choices?.[0];
+    const text = choice?.message?.content ?? "";
     return {
-      text: json.choices?.[0]?.message?.content ?? "",
+      text,
       model,
+      noTextReason: text
+        ? undefined
+        : (choice?.message?.refusal ??
+          choice?.finish_reason ??
+          "no reason given"),
       usage: json.usage
         ? {
             promptTokens: json.usage.prompt_tokens,
@@ -304,7 +315,10 @@ function extFor(mimeType: string): string {
 }
 
 interface ChatResponse {
-  choices?: Array<{ message?: { content?: string } }>;
+  choices?: Array<{
+    message?: { content?: string | null; refusal?: string | null };
+    finish_reason?: string;
+  }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number };
 }
 

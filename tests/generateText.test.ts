@@ -49,4 +49,22 @@ describe("generate_text tool", () => {
       }),
     );
   });
+
+  it("reports why there is no text instead of returning an empty answer", async () => {
+    gemini.setClient("gemini", {
+      models: {
+        generateContent: async () => ({
+          candidates: [{ finishReason: "MAX_TOKENS" }],
+        }),
+      },
+    } as unknown as Awaited<ReturnType<typeof gemini.getClient>>);
+    spy.mockRestore();
+    try {
+      const result = await handleGenerateText({ prompt: "hi" });
+      expect(result.isError).toBe(true);
+      expect(result.content[0]?.text).toContain("MAX_TOKENS");
+    } finally {
+      gemini.setClient("gemini", null);
+    }
+  });
 });

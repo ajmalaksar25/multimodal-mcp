@@ -1,13 +1,15 @@
+import { openAsBlob } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  type GenerateContentResponse,
+import type {
+  GenerateContentResponse,
   GoogleGenAI,
-  type Model,
-  type Part,
+  Model,
+  Part,
 } from "@google/genai";
 import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
 import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
+import { isUrl } from "../lib/paths.js";
 import { pollUntil } from "../lib/poll.js";
 import type {
   AnalyzeMediaOptions,
@@ -17,6 +19,7 @@ import type {
   GenerateTextOptions,
   GenerateVideoOptions,
   GenerateVideoResult,
+  TokenUsage,
 } from "./types.js";
 
 // Both Google providers use the same @google/genai SDK; only client
@@ -30,18 +33,25 @@ export function defaultBackend(): Backend {
 
 const _clients: Partial<Record<Backend, GoogleGenAI>> = {};
 
-function buildClient(backend: Backend): GoogleGenAI {
+// The SDK is loaded on first use: every agent session keeps a copy of this
+// server, and most never call a model.
+async function buildClient(backend: Backend): Promise<GoogleGenAI> {
+  const { GoogleGenAI } = await import("@google/genai");
   if (backend === "vertex") {
     const { project, location } = requireVertexConfig();
     return new GoogleGenAI({ vertexai: true, project, location });
   }
-  return new GoogleGenAI({ apiKey: requireGeminiKey() });
+  // Explicit, because GOOGLE_GENAI_USE_VERTEXAI in the environment would
+  // otherwise send this backend's calls to Vertex AI.
+  return new GoogleGenAI({ vertexai: false, apiKey: requireGeminiKey() });
 }
 
-export function getClient(backend: Backend = defaultBackend()): GoogleGenAI {
+export async function getClient(
+  backend: Backend = defaultBackend(),
+): Promise<GoogleGenAI> {
   const existing = _clients[backend];
   if (existing) return existing;
-  const client = buildClient(backend);
+  const client = await buildClient(backend);
   _clients[backend] = client;
   return client;
 }
@@ -50,13 +60,13 @@ export function getClient(backend: Backend = defaultBackend()): GoogleGenAI {
 // are missing or rejected — used by `setup`/`login`/`doctor` to verify access
 // without spending tokens.
 export async function validateBackend(backend?: Backend): Promise<void> {
-  const client = getClient(backend);
+  const client = await getClient(backend);
   await client.models.list({ config: { pageSize: 1 } });
 }
 
 // Live model discovery for a backend. Iterates the SDK pager across pages.
 export async function listRawModels(backend?: Backend): Promise<Model[]> {
-  const client = getClient(backend);
+  const client = await getClient(backend);
   const pager = await withRetry(() =>
     client.models.list({ config: { pageSize: 100 } }),
   );
@@ -113,7 +123,7 @@ type Backended<T> = T & { backend?: Backend };
 export async function generateText(
   opts: Backended<GenerateTextOptions>,
 ): Promise<GenerateResult> {
-  const client = getClient(opts.backend);
+  const client = await getClient(opts.backend);
   const response = await withRetry(() =>
     client.models.generateContent({
       model: opts.model,
@@ -130,52 +140,43 @@ export async function generateText(
 
 const DEFAULT_PROCESSING_TIMEOUT_MS = 5 * 60_000;
 
-async function buildMediaPart(
-  opts: Backended<AnalyzeMediaOptions>,
+// Uploads a file and waits until Google has processed it. Its name goes into
+// `uploads` for the caller to delete: nothing refers to it after the answer, and
+// it would otherwise stay in the account (and its storage quota) for 48 hours.
+async function uploadFile(
+  client: GoogleGenAI,
+  filePath: string,
+  mimeType: string,
+  timeoutMs: number,
+  uploads: string[],
 ): Promise<Part> {
-  const client = getClient(opts.backend);
-  const stats = await stat(opts.filePath);
-  const threshold = opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES;
-  const timeoutMs = opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
-
-  if (stats.size <= threshold) {
-    const bytes = await readFile(opts.filePath);
-    return {
-      inlineData: {
-        data: bytes.toString("base64"),
-        mimeType: opts.mimeType,
-      },
-    };
-  }
-
+  // A Blob, not the path: given a path the SDK puts the file name in an HTTP
+  // header, which fails for any name outside Latin-1.
   let uploaded = await client.files.upload({
-    file: opts.filePath,
-    config: { mimeType: opts.mimeType },
+    file: await openAsBlob(filePath),
+    config: { mimeType },
   });
+  const name = uploaded.name;
+  if (name) uploads.push(name);
   const start = Date.now();
   while (uploaded.state === "PROCESSING") {
     if (Date.now() - start > timeoutMs) {
       throw new Error(
-        `Files API processing timed out after ${Math.round(timeoutMs / 1000)}s (file: ${uploaded.name}).`,
+        `Files API processing timed out after ${Math.round(timeoutMs / 1000)}s (file: ${name}).`,
       );
     }
     await new Promise((r) => setTimeout(r, 2000));
-    if (!uploaded.name) {
+    if (!name) {
       throw new Error("Uploaded file has no name; cannot poll for state.");
     }
-    uploaded = await client.files.get({ name: uploaded.name });
+    uploaded = await withRetry(() => client.files.get({ name }));
   }
   if (uploaded.state !== "ACTIVE") {
     throw new Error(
       `Files API upload did not become ACTIVE; final state: ${uploaded.state ?? "unknown"}.`,
     );
   }
-  return {
-    fileData: {
-      fileUri: uploaded.uri,
-      mimeType: opts.mimeType,
-    },
-  };
+  return { fileData: { fileUri: uploaded.uri, mimeType } };
 }
 
 // One media-understanding entrypoint for image/audio/video; callers pass the
@@ -183,30 +184,56 @@ async function buildMediaPart(
 export async function analyzeMedia(
   opts: Backended<AnalyzeMediaOptions>,
 ): Promise<GenerateResult> {
-  const client = getClient(opts.backend);
-  const mediaPart = await buildMediaPart(opts);
-  const response = await withRetry(() =>
-    client.models.generateContent({
-      model: opts.model,
-      contents: [
-        {
-          role: "user",
-          parts: [mediaPart, { text: opts.prompt }],
+  const client = await getClient(opts.backend);
+  const timeoutMs = opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
+  const threshold = opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES;
+  const uploads: string[] = [];
+  try {
+    const parts: Part[] = [];
+    let inlineBytes = 0; // the limit is on the request, so it is shared
+    for (const { filePath, mimeType } of [opts, ...(opts.more ?? [])]) {
+      // Google fetches URLs itself; nothing is downloaded here.
+      if (isUrl(filePath)) {
+        parts.push({ fileData: { fileUri: filePath, mimeType } });
+        continue;
+      }
+      const { size } = await stat(filePath);
+      if (inlineBytes + size > threshold) {
+        parts.push(
+          await uploadFile(client, filePath, mimeType, timeoutMs, uploads),
+        );
+        continue;
+      }
+      inlineBytes += size;
+      const bytes = await readFile(filePath);
+      parts.push({
+        inlineData: { data: bytes.toString("base64"), mimeType },
+      });
+    }
+    parts.push({ text: opts.prompt });
+
+    const response = await withRetry(() =>
+      client.models.generateContent({
+        model: opts.model,
+        contents: [{ role: "user", parts }],
+        config: {
+          temperature: opts.temperature,
+          maxOutputTokens: opts.maxOutputTokens,
         },
-      ],
-      config: {
-        temperature: opts.temperature,
-        maxOutputTokens: opts.maxOutputTokens,
-      },
-    }),
-  );
-  return shapeResult(response, opts.model);
+      }),
+    );
+    return shapeResult(response, opts.model);
+  } finally {
+    for (const name of uploads) {
+      await client.files.delete({ name }).catch(() => {});
+    }
+  }
 }
 
 export async function generateImage(
   opts: Backended<GenerateImageOptions>,
 ): Promise<GenerateImageResult> {
-  const client = getClient(opts.backend);
+  const client = await getClient(opts.backend);
 
   // With reference images, send them as inline parts before the prompt
   // (image-to-image / editing / composition); otherwise a plain text prompt.
@@ -248,6 +275,8 @@ export async function generateImage(
   let imageIndex = 0;
 
   for (const part of parts) {
+    // Interim drafts and reasoning, not the result (and drafts aren't billed).
+    if (part.thought) continue;
     if (part.inlineData?.data && part.inlineData?.mimeType) {
       const buf = Buffer.from(part.inlineData.data, "base64");
       const filename = opts.filenameFn(part.inlineData.mimeType, imageIndex);
@@ -264,18 +293,33 @@ export async function generateImage(
     }
   }
 
-  const usage = response.usageMetadata
-    ? {
-        promptTokens: response.usageMetadata.promptTokenCount,
-        completionTokens: response.usageMetadata.candidatesTokenCount,
-      }
-    : undefined;
-
   return {
     model: opts.model,
     files,
     text: texts.length > 0 ? texts.join("\n") : undefined,
-    usage,
+    usage: shapeUsage(response),
+  };
+}
+
+function shapeUsage(response: GenerateContentResponse): TokenUsage | undefined {
+  const u = response.usageMetadata;
+  if (!u) return undefined;
+  // Thinking tokens are billed as output but counted separately by the API,
+  // which leaves out counts that are zero.
+  let completionTokens: number | undefined;
+  if (u.candidatesTokenCount != null || u.thoughtsTokenCount != null) {
+    completionTokens =
+      (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0);
+  } else if (u.totalTokenCount != null && u.promptTokenCount != null) {
+    completionTokens = u.totalTokenCount - u.promptTokenCount;
+  }
+  return {
+    promptTokens: u.promptTokenCount,
+    completionTokens,
+    thoughtsTokens: u.thoughtsTokenCount,
+    cachedTokens: u.cachedContentTokenCount,
+    imageTokens: u.candidatesTokensDetails?.find((d) => d.modality === "IMAGE")
+      ?.tokenCount,
   };
 }
 
@@ -288,7 +332,7 @@ const VIDEO_POLL_INTERVAL_MS = 10_000;
 export async function generateVideo(
   opts: Backended<GenerateVideoOptions> & { pollIntervalMs?: number },
 ): Promise<GenerateVideoResult> {
-  const client = getClient(opts.backend);
+  const client = await getClient(opts.backend);
   const first = opts.inputImages?.[0];
   const image = first
     ? { imageBytes: first.data, mimeType: first.mimeType }
@@ -368,11 +412,10 @@ function shapeResult(
   model: string,
 ): GenerateResult {
   const text = response.text ?? "";
-  const usage = response.usageMetadata
-    ? {
-        promptTokens: response.usageMetadata.promptTokenCount,
-        completionTokens: response.usageMetadata.candidatesTokenCount,
-      }
-    : undefined;
-  return { text, model, usage };
+  const noTextReason = text
+    ? undefined
+    : (response.promptFeedback?.blockReason ??
+      response.candidates?.[0]?.finishReason ??
+      "no reason given");
+  return { text, model, noTextReason, usage: shapeUsage(response) };
 }

@@ -3,9 +3,10 @@ import {
   backendInput,
   budgetGuard,
   errorResult,
-  logResult,
   providerInput,
+  recordCall,
   resolveSelection,
+  usageOutput,
 } from "./shared.js";
 
 export const generateTextConfig = {
@@ -30,12 +31,7 @@ export const generateTextConfig = {
     text: z.string(),
     model: z.string(),
     provider: z.string(),
-    usage: z
-      .object({
-        promptTokens: z.number().optional(),
-        completionTokens: z.number().optional(),
-      })
-      .optional(),
+    ...usageOutput,
   },
   annotations: {
     title: "Generate Text",
@@ -72,16 +68,29 @@ export async function handleGenerateText(args: GenerateTextArgs) {
       temperature: args.temperature,
       maxOutputTokens: args.max_output_tokens,
     });
-    await logResult("generate_text", provider.id, model, result);
+    const cost = await recordCall({
+      tool: "generate_text",
+      providerId: provider.id,
+      model,
+      usage: result.usage,
+    });
+
+    if (result.noTextReason) {
+      const failed = errorResult(
+        `Model ${result.model} returned no text (${result.noTextReason}).`,
+      );
+      return { ...failed, content: [...failed.content, cost.block] };
+    }
 
     const output = {
       text: result.text,
       model: result.model,
       provider: provider.id,
       usage: result.usage,
+      ...cost.fields,
     };
     return {
-      content: [{ type: "text" as const, text: result.text }],
+      content: [{ type: "text" as const, text: result.text }, cost.block],
       structuredContent: output,
     };
   } catch (error) {

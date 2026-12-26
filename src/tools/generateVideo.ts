@@ -4,8 +4,7 @@ import {
   resolveOutputDir,
   timestampedFilename,
 } from "../lib/output.js";
-import { logUsage } from "../lib/usage.js";
-import { effectiveCostTier, estimateCost } from "../models/registry.js";
+import { effectiveCostTier } from "../models/registry.js";
 import {
   assertCapability,
   backendInput,
@@ -13,7 +12,9 @@ import {
   errorResult,
   loadInlineImages,
   providerInput,
+  recordCall,
   resolveSelection,
+  videoUsageOutput,
 } from "./shared.js";
 
 export const generateVideoConfig = {
@@ -96,14 +97,7 @@ export const generateVideoConfig = {
     model: z.string(),
     provider: z.string(),
     text: z.string().optional(),
-    usage: z
-      .object({
-        promptTokens: z.number().optional(),
-        completionTokens: z.number().optional(),
-        videoSeconds: z.number().optional(),
-        videoCount: z.number().optional(),
-      })
-      .optional(),
+    ...videoUsageOutput,
   },
   annotations: {
     title: "Generate Video",
@@ -188,20 +182,11 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       );
     }
 
-    await logUsage({
-      ts: new Date().toISOString(),
+    const cost = await recordCall({
       tool: "generate_video",
-      model: result.model,
-      backend: provider.id,
-      promptTokens: result.usage?.promptTokens,
-      completionTokens: result.usage?.completionTokens,
-      videoSeconds: result.usage?.videoSeconds,
-      videoCount: result.usage?.videoCount,
-      costUsd: estimateCost(model, {
-        promptTokens: result.usage?.promptTokens,
-        videoSeconds: result.usage?.videoSeconds,
-        videoCount: result.usage?.videoCount,
-      }),
+      providerId: provider.id,
+      model,
+      usage: result.usage,
     });
 
     const summary =
@@ -217,6 +202,7 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
           type: "text" as const,
           text: result.text ? `${summary}\n\n${result.text}` : summary,
         },
+        cost.block,
       ],
       structuredContent: {
         files: result.files,
@@ -224,6 +210,7 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
         provider: provider.id,
         text: result.text,
         usage: result.usage,
+        ...cost.fields,
       },
     };
   } catch (error) {

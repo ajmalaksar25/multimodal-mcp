@@ -13,10 +13,17 @@ export type Capability =
 
 export type CostTier = "free" | "cheap" | "paid";
 
+// USD. A price left out makes the cost of a call that needs it unknown.
 export interface ModelPrice {
   per1MInput?: number;
-  per1MOutput?: number;
+  per1MCachedInput?: number;
+  per1MOutput?: number; // text and thinking
+  per1MImageOutput?: number;
+  // When the response doesn't count image tokens. Without a per1MInput it is
+  // the whole price of an image.
   perImage?: number;
+  perImage4K?: number;
+  vertexRegionalRate?: number; // multiplier outside Vertex's global location
   perSecond?: number; // video billed per second of output
   perVideo?: number; // video billed per clip
   // Where the number came from, so a guess is never mistaken for authoritative:
@@ -59,48 +66,72 @@ export function effectiveCostTier(
 }
 
 export interface UsageCounts {
-  promptTokens?: number;
-  completionTokens?: number;
+  promptTokens?: number; // includes cachedTokens
+  completionTokens?: number; // includes thoughtsTokens and imageTokens
+  thoughtsTokens?: number;
+  cachedTokens?: number;
+  imageTokens?: number;
   imageCount?: number;
+  imageSize?: string;
   videoSeconds?: number;
   videoCount?: number;
 }
 
-// Estimate the USD cost of a call from the model's price. Image-gen models bill
-// per image (perImage); others bill per output token. Returns undefined when no
-// applicable price is known, so callers can show "unknown".
+// The USD cost of a call, from the counts the API returned. Undefined when a
+// count or a price it needs is missing: an unknown cost is never shown as 0.
+// `vertexLocation` is set for calls through Vertex AI.
 export function estimateCost(
   model: ProviderModel | undefined,
   usage: UsageCounts,
+  vertexLocation?: string,
 ): number | undefined {
   const p = model?.price;
   if (!p) return undefined;
-  let cost = 0;
-  let known = false;
-  if (p.per1MInput != null && usage.promptTokens != null) {
-    cost += (usage.promptTokens / 1_000_000) * p.per1MInput;
-    known = true;
+  const cost = costOf(p, usage);
+  const rate =
+    vertexLocation && vertexLocation !== "global"
+      ? (p.vertexRegionalRate ?? 1)
+      : 1;
+  // Rounded so stored and summed values stay free of float noise.
+  return Number.isNaN(cost) ? undefined : Math.round(cost * rate * 1e9) / 1e9;
+}
+
+// NaN marks a count or price that is needed but missing.
+function costOf(p: ModelPrice, usage: UsageCounts): number {
+  const { promptTokens, completionTokens, imageCount, imageTokens } = usage;
+  if (p.perSecond != null) {
+    return p.perSecond * (usage.videoSeconds ?? Number.NaN);
   }
-  if (p.perImage != null && usage.imageCount != null) {
-    cost += usage.imageCount * p.perImage;
-    known = true;
-  } else if (
-    (p.perVideo != null && usage.videoCount != null) ||
-    (p.perSecond != null && usage.videoSeconds != null)
-  ) {
-    if (p.perVideo != null && usage.videoCount != null) {
-      cost += usage.videoCount * p.perVideo;
-    }
-    if (p.perSecond != null && usage.videoSeconds != null) {
-      cost += usage.videoSeconds * p.perSecond;
-    }
-    known = true;
-  } else if (p.per1MOutput != null && usage.completionTokens != null) {
-    cost += (usage.completionTokens / 1_000_000) * p.per1MOutput;
-    known = true;
+  if (p.perVideo != null) return p.perVideo * (usage.videoCount ?? Number.NaN);
+
+  const perImage =
+    (usage.imageSize === "4K" ? p.perImage4K : undefined) ??
+    p.perImage ??
+    Number.NaN;
+  if (imageCount && p.per1MInput == null) return imageCount * perImage;
+  if (promptTokens == null) return Number.NaN;
+
+  const at = (tokens: number, per1M = Number.NaN): number =>
+    tokens === 0 ? 0 : (tokens / 1_000_000) * per1M;
+  const cached = usage.cachedTokens ?? 0;
+  const input =
+    at(promptTokens - cached, p.per1MInput) + at(cached, p.per1MCachedInput);
+
+  if (imageTokens != null) {
+    return (
+      input +
+      at(imageTokens, p.per1MImageOutput) +
+      at((completionTokens ?? imageTokens) - imageTokens, p.per1MOutput)
+    );
   }
-  // Round to micro-dollars so stored/aggregated values stay free of float noise.
-  return known ? Math.round(cost * 1_000_000) / 1_000_000 : undefined;
+  if (imageCount) {
+    return (
+      input +
+      imageCount * perImage +
+      at(usage.thoughtsTokens ?? 0, p.per1MOutput)
+    );
+  }
+  return input + at(completionTokens ?? Number.NaN, p.per1MOutput);
 }
 
 // Compact human label of a model's price, or undefined if it has none.
