@@ -11,7 +11,7 @@ const { config, handle } = makeAnalyzeTool({
   supportedHint: "mp3, ogg, wav, flac, aiff, aac, m4a",
   mimeExample: "audio/mpeg",
   description:
-    "Transcribe or analyze a local audio file (mp3, ogg, wav, flac, aiff, aac, m4a) via Gemini. Files <=18 MB are sent inline; larger files are uploaded via the Gemini Files API and polled until ACTIVE before generation. Default prompt produces a timestamped transcript + summary.",
+    "Transcribe or analyze audio (local path or URL; several at once as an array; mp3, ogg, wav, flac, aiff, aac, m4a) via Gemini. Files <=18 MB are sent inline; larger files are uploaded via the Gemini Files API and polled until ACTIVE before generation. Default prompt produces a timestamped transcript + summary.",
   pathDescribe:
     "Absolute path to a local audio file. Supported: mp3, ogg, wav, flac, aiff, aac, m4a.",
   promptDescribe:

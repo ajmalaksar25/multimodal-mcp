@@ -69,7 +69,9 @@ export function requireVertexConfig(): { project: string; location: string } {
       "GCP_PROJECT_ID is not set. Required for the Vertex backend (with Application Default Credentials). Set it or run `multimodal-mcp login`. See https://cloud.google.com/vertex-ai/docs/start/cloud-environment",
     );
   }
-  const location =
-    env.GCP_LOCATION ?? loadStoredCredentials().GCP_LOCATION ?? "global";
-  return { project, location };
+  return { project, location: vertexLocation() };
+}
+
+export function vertexLocation(): string {
+  return env.GCP_LOCATION ?? loadStoredCredentials().GCP_LOCATION ?? "global";
 }

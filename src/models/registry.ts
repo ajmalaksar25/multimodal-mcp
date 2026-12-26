@@ -19,13 +19,25 @@ export interface ModelEntry {
   costTier: CostTier;
   contextWindow?: number;
   notes?: string;
-  // USD prices, paid/standard tier, approximate, as of 2026-12
-  // (https://ai.google.dev/gemini-api/docs/pricing). Used only for cost
-  // estimation in usage stats; absent prices yield an "unknown" estimate.
+  // The price table: USD, paid Standard tier, read 2026-12-26 from
+  // https://ai.google.dev/gemini-api/docs/pricing (Vertex AI:
+  // https://cloud.google.com/vertex-ai/generative-ai/pricing). A price left out
+  // makes a call's cost unknown. Every model here charges one input rate for
+  // text, images, video and audio, and none has a long-prompt tier it can reach.
   pricePer1MInput?: number;
-  pricePer1MOutput?: number;
-  pricePerImage?: number;
+  pricePer1MCachedInput?: number;
+  pricePer1MOutput?: number; // text and thinking
+  pricePer1MImageOutput?: number;
+  pricePerImage?: number; // when the response doesn't count image tokens
   pricePerImage4K?: number;
+  vertexRegionalRate?: number; // multiplier outside Vertex's global location
+  // Prices that apply until a date, in place of the ones above.
+  introductory?: {
+    until: string;
+    pricePer1MInput: number;
+    pricePer1MCachedInput: number;
+    pricePer1MOutput: number;
+  };
 }
 
 export const MODELS: ModelEntry[] = [
@@ -43,7 +55,9 @@ export const MODELS: ModelEntry[] = [
     contextWindow: 1_000_000,
     notes: "Fast, cheap multimodal default.",
     pricePer1MInput: 0.3,
+    pricePer1MCachedInput: 0.03,
     pricePer1MOutput: 2.5,
+    vertexRegionalRate: 1.1,
   },
   {
     id: "gemini-3.8-flash",
@@ -58,9 +72,16 @@ export const MODELS: ModelEntry[] = [
     costTier: "paid",
     contextWindow: 1_000_000,
     notes: "Higher quality reasoning.",
-    // The rate from 2027-01-01; half of this until then.
     pricePer1MInput: 1.5,
+    pricePer1MCachedInput: 0.15,
     pricePer1MOutput: 7.5,
+    vertexRegionalRate: 1.1,
+    introductory: {
+      until: "2027-01-01T00:00:00Z",
+      pricePer1MInput: 0.75,
+      pricePer1MCachedInput: 0.075,
+      pricePer1MOutput: 3.75,
+    },
   },
   {
     id: "gemini-2.5-flash-image",
@@ -70,6 +91,8 @@ export const MODELS: ModelEntry[] = [
     costTier: "cheap",
     notes: "Default image-generation model; cheap text-to-image and edits.",
     pricePer1MInput: 0.3,
+    pricePer1MOutput: 2.5,
+    pricePer1MImageOutput: 30,
     pricePerImage: 0.039,
   },
   {
@@ -92,6 +115,8 @@ export const MODELS: ModelEntry[] = [
     notes:
       "Gemini 3 Pro image generation; paid tier. Requires confirm_paid: true.",
     pricePer1MInput: 2,
+    pricePer1MOutput: 12,
+    pricePer1MImageOutput: 120,
     pricePerImage: 0.134, // 1K and 2K
     pricePerImage4K: 0.24,
   },
@@ -101,6 +126,13 @@ export interface ListFilter {
   capability?: Capability;
   provider?: Provider;
   includePaid?: boolean;
+}
+
+// The entry with the prices that apply today.
+function priced({ introductory, ...model }: ModelEntry): ModelEntry {
+  if (!introductory) return model;
+  const { until, ...prices } = introductory;
+  return Date.now() < Date.parse(until) ? { ...model, ...prices } : model;
 }
 
 export function listModels(filter: ListFilter = {}): ModelEntry[] {
@@ -115,7 +147,7 @@ export function listModels(filter: ListFilter = {}): ModelEntry[] {
       return false;
     }
     return true;
-  });
+  }).map(priced);
 }
 
 // Retired ids that AI Studio still accepts, but serves with (and bills as) the
@@ -126,7 +158,8 @@ const REPLACED_BY: Record<string, string> = {
 };
 
 export function findModel(id: string): ModelEntry | undefined {
-  return MODELS.find((m) => m.id === id);
+  const model = MODELS.find((m) => m.id === id);
+  return model && priced(model);
 }
 
 export function defaultModelFor(
@@ -142,39 +175,57 @@ export function defaultModelFor(
 }
 
 export interface UsageCounts {
-  promptTokens?: number;
-  completionTokens?: number;
+  promptTokens?: number; // includes cachedTokens
+  completionTokens?: number; // includes thoughtsTokens and imageTokens
+  thoughtsTokens?: number;
+  cachedTokens?: number;
+  imageTokens?: number;
   imageCount?: number;
   imageSize?: string;
 }
 
-// Estimate the USD cost of a call from the model's price entry. Image-gen
-// models bill per image (pricePerImage); others bill per output token. Returns
-// undefined when no applicable price is known, so callers can show "unknown".
+// The USD cost of a call, from the token counts the API returned. Undefined when
+// a count or a price it needs is missing: an unknown cost is never shown as 0.
+// `vertexLocation` is set for calls through Vertex AI.
 export function estimateCost(
   modelId: string,
   usage: UsageCounts,
+  vertexLocation?: string,
 ): number | undefined {
   const m = findModel(REPLACED_BY[modelId] ?? modelId);
-  if (!m) return undefined;
-  let cost = 0;
-  let known = false;
-  if (m.pricePer1MInput != null && usage.promptTokens != null) {
-    cost += (usage.promptTokens / 1_000_000) * m.pricePer1MInput;
-    known = true;
-  }
-  if (m.pricePerImage != null && usage.imageCount != null) {
+  const { promptTokens, completionTokens, imageCount, imageTokens } = usage;
+  if (!m || promptTokens == null) return undefined;
+
+  // NaN marks a needed price that isn't in the table.
+  const at = (tokens: number, per1M = Number.NaN): number =>
+    tokens ? (tokens / 1_000_000) * per1M : 0;
+
+  const cached = usage.cachedTokens ?? 0;
+  let cost =
+    at(promptTokens - cached, m.pricePer1MInput) +
+    at(cached, m.pricePer1MCachedInput);
+
+  if (imageTokens != null) {
+    cost +=
+      at(imageTokens, m.pricePer1MImageOutput) +
+      at((completionTokens ?? imageTokens) - imageTokens, m.pricePer1MOutput);
+  } else if (imageCount) {
     const perImage =
       (usage.imageSize === "4K" ? m.pricePerImage4K : undefined) ??
       m.pricePerImage;
-    cost += usage.imageCount * perImage;
-    known = true;
-  } else if (m.pricePer1MOutput != null && usage.completionTokens != null) {
-    cost += (usage.completionTokens / 1_000_000) * m.pricePer1MOutput;
-    known = true;
+    cost +=
+      imageCount * (perImage ?? Number.NaN) +
+      at(usage.thoughtsTokens ?? 0, m.pricePer1MOutput);
+  } else {
+    if (completionTokens == null) return undefined;
+    cost += at(completionTokens, m.pricePer1MOutput);
   }
-  // Round to micro-dollars so stored/aggregated values stay free of float noise.
-  return known ? Math.round(cost * 1_000_000) / 1_000_000 : undefined;
+
+  if (vertexLocation && vertexLocation !== "global") {
+    cost *= m.vertexRegionalRate ?? 1;
+  }
+  // Rounded so stored and summed values stay free of float noise.
+  return Number.isNaN(cost) ? undefined : Math.round(cost * 1e9) / 1e9;
 }
 
 // Compact human label of a model's price, or undefined if it has no price set.

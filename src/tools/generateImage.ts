@@ -4,23 +4,16 @@ import {
   resolveOutputDir,
   timestampedFilename,
 } from "../lib/output.js";
-import { logUsage } from "../lib/usage.js";
-import {
-  defaultModelFor,
-  estimateCost,
-  findModel,
-} from "../models/registry.js";
-import {
-  type Backend,
-  defaultBackend,
-  generateImage,
-} from "../providers/gemini.js";
+import { defaultModelFor, findModel } from "../models/registry.js";
+import { type Backend, generateImage } from "../providers/gemini.js";
 import {
   assertGeminiProvider,
   backendInput,
   budgetGuard,
   errorResult,
   loadInlineImages,
+  recordCall,
+  usageOutput,
 } from "./shared.js";
 
 export const generateImageConfig = {
@@ -92,12 +85,7 @@ export const generateImageConfig = {
     ),
     model: z.string(),
     text: z.string().optional(),
-    usage: z
-      .object({
-        promptTokens: z.number().optional(),
-        completionTokens: z.number().optional(),
-      })
-      .optional(),
+    ...usageOutput,
   },
   annotations: {
     title: "Generate Image",
@@ -160,25 +148,20 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       imageSize: args.image_size,
     });
 
-    await logUsage({
-      ts: new Date().toISOString(),
+    const cost = await recordCall({
       tool: "generate_image",
       model: result.model,
-      backend: args.backend ?? defaultBackend(),
-      promptTokens: result.usage?.promptTokens,
-      completionTokens: result.usage?.completionTokens,
+      backend: args.backend,
+      usage: result.usage,
       imageCount: result.files.length,
-      costUsd: estimateCost(result.model, {
-        promptTokens: result.usage?.promptTokens,
-        imageCount: result.files.length,
-        imageSize: args.image_size,
-      }),
+      imageSize: args.image_size,
     });
 
     if (result.files.length === 0) {
-      return errorResult(
+      const failed = errorResult(
         `Model ${modelId} returned no image data. Response text: ${result.text ?? "(none)"}`,
       );
+      return { ...failed, content: [...failed.content, cost.block] };
     }
 
     const summary =
@@ -194,12 +177,14 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
           type: "text" as const,
           text: result.text ? `${summary}\n\n${result.text}` : summary,
         },
+        cost.block,
       ],
       structuredContent: {
         files: result.files,
         model: result.model,
         text: result.text,
         usage: result.usage,
+        ...cost.fields,
       },
     };
   } catch (error) {

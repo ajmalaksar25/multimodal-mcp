@@ -65,6 +65,7 @@ describe("estimateCost", () => {
 
   it("ignores output tokens when per-image pricing applies", () => {
     const withTokens = estimateCost("gemini-2.5-flash-image", {
+      promptTokens: 0,
       imageCount: 1,
       completionTokens: 1290,
     });
@@ -119,7 +120,11 @@ describe("current Google models and prices", () => {
 
   it("prices 4K images at the 4K rate", () => {
     const cost = (imageSize?: string) =>
-      estimateCost("gemini-3-pro-image", { imageCount: 1, imageSize });
+      estimateCost("gemini-3-pro-image", {
+        promptTokens: 0,
+        imageCount: 1,
+        imageSize,
+      });
     expect(cost("4K")).toBe(0.24);
     expect(cost("2K")).toBe(0.134);
     expect(cost()).toBe(0.134);

@@ -36,14 +36,18 @@ that you can't do directly.
 |---|---|---|
 | `list_models` | `capability?`, `provider?`, `include_paid?` | model list |
 | `generate_text` | `prompt`, `model?`, `system?`, `backend?` | text |
-| `analyze_image` | `image` (abs path), `prompt?`, `model?`, `backend?` | description text |
-| `analyze_audio` | `audio` (abs path), `prompt?`, `backend?` | transcript text |
-| `analyze_video` | `video` (abs path), `prompt?`, `backend?` | description text |
+| `analyze_image` | `image` (abs path, URL, or array), `prompt?`, `model?`, `backend?` | description text |
+| `analyze_audio` | `audio` (abs path, URL, or array), `prompt?`, `backend?` | transcript text |
+| `analyze_video` | `video` (abs path, URL, YouTube link, or array), `prompt?`, `backend?` | description text |
 | `generate_image` | `prompt`, `input_images?` (paths), `aspect_ratio?`, `image_size?`, `model?`, `output_dir?`, `confirm_paid?`, `backend?` | saved file paths |
 | `get_usage_stats` | `since?`, `until?` (ISO dates) | usage summary (calls, tokens, est. cost by model/tool/backend) |
 
 ## Conventions & gotchas
 
+- **URLs and several files**: the analyze tools also take public http(s) URLs (and
+  YouTube links for video), or an array to ask one question about several.
+- **Cost**: model calls return `cost_usd` and token counts; `cost_usd` is absent
+  when the price is unknown.
 - **Pass absolute file paths** to the analyze tools. The server's working directory
   is whatever the host launched it in, so relative paths are unreliable.
 - **`generate_image` returns file paths, not pixels.** Read the returned path to view
