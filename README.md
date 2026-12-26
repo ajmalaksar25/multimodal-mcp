@@ -100,7 +100,7 @@ An app started from the Dock or the Start menu may not have your shell's `PATH`,
 ```bash
 multimodal-mcp setup            # guided first-run (open key page, paste, verify, store)
 multimodal-mcp doctor           # show configured creds + test connectivity
-multimodal-mcp models [--capability c] [--provider p] [--include-paid] [--json]
+multimodal-mcp models [--capability c] [--provider p] [--include-paid] [--refresh] [--json]
 multimodal-mcp text "explain this error" [--model m] [--backend gemini|vertex]
 multimodal-mcp analyze ./screenshot.png [--prompt "what's broken?"] [--backend …]
 multimodal-mcp analyze before.png after.png --prompt "what changed?"       # several files
@@ -108,7 +108,7 @@ multimodal-mcp analyze "https://youtu.be/VIDEO_ID" --prompt "summarize"
 multimodal-mcp generate "a red bicycle, studio lighting" --out ./assets --aspect 16:9
 multimodal-mcp generate "make the sky purple" --ref ./photo.png            # image-to-image
 multimodal-mcp generate "logo, transparent bg" --model gemini-3-pro-image --confirm-paid
-multimodal-mcp video "waves at dusk" --duration 4 --confirm-paid           # Veo; takes minutes
+multimodal-mcp video "waves at dusk" --duration 4 --confirm-paid           # takes minutes
 multimodal-mcp stats [--since 2026-06-01] [--until 2026-06-30] [--by-day] [--json]
 multimodal-mcp dashboard --open                            # live usage web UI on localhost
 multimodal-mcp serve            # run the MCP server over stdio
@@ -121,13 +121,13 @@ multimodal-mcp login | logout   # manage stored credentials
 
 | Tool | Purpose |
 |---|---|
-| `list_models` | List the models each connected provider offers now, filterable by `capability`, `provider`, `include_paid`. |
+| `list_models` | Without arguments: which providers are connected and the default model of each tool. With `capability` or `query`: the matching models with prices. Also takes `provider`, `include_paid` and `refresh`. See [Model lists](#model-lists). |
 | `generate_text` | Generate text. Defaults to a cheap text-capable model; accepts `model`, `system`, `temperature`, `max_output_tokens`, `provider`. |
 | `analyze_audio` | Transcribe or analyze audio (mp3, ogg, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline; larger ones go through the Gemini Files API, which Vertex AI doesn't have, and are deleted from it after the answer. Override the default transcription prompt as needed. |
 | `analyze_image` | Describe or analyze images (jpg, png, webp, gif, heic, heif). Default prompt is a thorough description; override for OCR, design critique, screenshot debugging, chart reading, etc. |
 | `analyze_video` | Describe or analyze video (mp4, mov, webm, mpeg, avi, wmv, flv, 3gp), with a 15-min processing-poll timeout. Default prompt is a scene-by-scene description with `[MM:SS]` timestamps + summary. |
 | `generate_image` | Generate or edit images (Nano Banana family). Text-to-image by default; pass `input_images` for image-to-image editing/composition, plus optional `aspect_ratio` / `image_size` (best on the Pro models). Cheap default `gemini-3.1-flash-lite-image`: it makes 1K images and, on Vertex AI, needs the `global` location. Paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
-| `generate_video` | Generate a video with Veo from a prompt and an optional first-frame image. The call lasts until the video is ready (30 seconds to several minutes). Always paid, so it needs `confirm_paid: true`. Saves to `~/.multimodal-mcp/videos/` (or `output_dir`). |
+| `generate_video` | Generate a video from a prompt and optional images, with Gemini Omni (AI Studio) or Veo (Vertex AI). The call lasts until the video is ready (30 seconds to several minutes). Always paid, so it needs `confirm_paid: true`. Saves to `~/.multimodal-mcp/videos/` (or `output_dir`). |
 | `get_usage_stats` | Summarize locally-logged usage — call counts, token totals, and estimated cost (paid-tier rates) grouped by model, tool, and backend. Optional `since` / `until` ISO date filters. Reads `~/.multimodal-mcp/usage.jsonl`. |
 
 ### Files, URLs and YouTube
@@ -156,13 +156,19 @@ Every model-invoking tool also accepts a `provider` arg (`gemini`, `vertex` or `
 
 ## Providers
 
-Each call runs on one provider, chosen with `provider` or with a qualified model id such as `openai:gpt-image-1`. The default is the Google backend in `MULTIMODAL_GOOGLE_BACKEND`; set `MULTIMODAL_DEFAULT_PROVIDER` to use another. When two connected providers serve the same model id, the call returns an error that lists the qualified ids:
+Each call runs on one provider, chosen with `provider` or with a qualified model id such as `openai:gpt-6-luna`. The default is the Google backend in `MULTIMODAL_GOOGLE_BACKEND`; set `MULTIMODAL_DEFAULT_PROVIDER` to use another. When two connected providers serve the same model id, the call returns an error that lists the qualified ids:
 
 - **`gemini`** (default) — Google AI Studio, authenticated with `GEMINI_API_KEY`.
 - **`vertex`** — Vertex AI on Google Cloud, using `GCP_PROJECT_ID` (+ optional `GCP_LOCATION`, default `global`) and Application Default Credentials (`gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` pointing at a service-account JSON).
 - **`openai`** — text, image analysis and image generation, authenticated with `OPENAI_API_KEY`.
 
 The same Gemini model ids work on both; choose `vertex` to bill and quota through your Google Cloud project.
+
+### Model lists
+
+The server asks each connected provider which models your account can use, so new models appear and retired ones go without an update. When you name no model, it takes the newest cheap one on offer for the job. Each provider's answer is saved in `~/.multimodal-mcp/models/` (about 10 KB) and shared by every session on the computer: a list older than a day is still used at once and renewed in the background, and a new key gets a new list. The file holds model names and a hash that tells keys apart, never the key. To ask right away, use `list_models` with `refresh: true` or `multimodal-mcp models --refresh`.
+
+If a provider can't be reached, the last list is used, or else a small built-in one. If a model is retired between two readings, the call fails with the id of the model to use instead.
 
 ## Usage analytics
 
@@ -194,7 +200,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | `MULTIMODAL_DEFAULT_PROVIDER` | — | Default provider: `gemini`, `vertex` or `openai` |
 | `MULTIMODAL_GOOGLE_BACKEND` | both | Default backend: `gemini` (default) or `vertex` |
 | `MULTIMODAL_MCP_PASSPHRASE` | both | Passphrase to encrypt/decrypt the stored credentials (optional) |
-| `MULTIMODAL_MCP_HOME` | both | Config dir for credentials + usage log (default `~/.multimodal-mcp`) |
+| `MULTIMODAL_MCP_HOME` | both | Config dir for credentials, model lists and usage log (default `~/.multimodal-mcp`) |
 | `MULTIMODAL_MCP_OUTPUT_DIR` | — | Root for generated images (default `~/.multimodal-mcp`) |
 | `MULTIMODAL_MCP_NO_USAGE_LOG` | — | Set to `1` to disable local usage logging |
 | `DAILY_BUDGET_USD` | — | Refuse model calls once today's estimated spend (UTC) reaches this |

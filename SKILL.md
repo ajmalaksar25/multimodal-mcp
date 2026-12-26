@@ -28,13 +28,14 @@ that you can't do directly.
   to edit/compose from references (image-to-image). Set `aspect_ratio` / `image_size`
   for layout/resolution.
 - **Cheap text / second opinion** → `generate_text`.
-- **Discover models/capabilities** → `list_models`.
+- **Choose another model than the default** → `list_models` with `capability` or
+  `query`. Not needed otherwise: every tool picks a suitable model by itself.
 
 ## Tools
 
 | Tool | Key args | Returns |
 |---|---|---|
-| `list_models` | `capability?`, `provider?`, `include_paid?` | model list |
+| `list_models` | `capability?`, `query?`, `provider?`, `include_paid?`, `refresh?` | overview, or matching models with prices |
 | `generate_text` | `prompt`, `model?`, `system?`, `backend?` | text |
 | `analyze_image` | `image` (abs path, URL, or array), `prompt?`, `model?`, `backend?` | description text |
 | `analyze_audio` | `audio` (abs path, URL, or array), `prompt?`, `backend?` | transcript text |
@@ -54,9 +55,9 @@ that you can't do directly.
 - **`generate_image` returns file paths, not pixels.** Read the returned path to view
   or use the image; it is saved under `~/.multimodal-mcp/images/` unless `output_dir`
   is given.
-- **Paid models are gated.** `gemini-3.1-flash-lite-image` is the cheap default. The Pro
-  models (`nano-banana-pro-preview`, `gemini-3-pro-image`) — and any model id
-  not in the registry — require `confirm_paid: true`.
+- **Paid models are gated.** The default image model is cheap. Models that `list_models`
+  marks `confirm_paid`, every video model, and any id not in the lists require
+  `confirm_paid: true`.
 - **Image-to-image / editing**: put the source image path(s) in `input_images` and
   describe the edit in `prompt`.
 - **Aspect ratio / resolution** (`aspect_ratio`, `image_size`) are best honored by the

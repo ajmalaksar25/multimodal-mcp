@@ -7,6 +7,7 @@ import { isUrl, resolvePath } from "../lib/paths.js";
 import { checkDailyBudget, logUsage } from "../lib/usage.js";
 import {
   type Capability,
+  callModel,
   estimateCost,
   type ProviderModel,
   qualifiedId,
@@ -22,7 +23,8 @@ export function errorResult(message: string) {
   };
 }
 
-const TOOL_FOR: Partial<Record<Capability, string>> = {
+// The capabilities a tool uses, and which tool that is.
+export const TOOL_FOR: Partial<Record<Capability, string>> = {
   text: "generate_text",
   image_generation: "generate_image",
   video_generation: "generate_video",
@@ -100,7 +102,9 @@ const tokenCounts = {
   completionTokens: z.number().optional(),
   thoughtsTokens: z.number().optional(),
   cachedTokens: z.number().optional(),
+  imageInputTokens: z.number().optional(),
   imageTokens: z.number().optional(),
+  videoTokens: z.number().optional(),
 };
 
 // Output fields every model-calling tool shares.
@@ -182,7 +186,7 @@ function unknownCostNote(
     (usage.completionTokens != null || Boolean(imageCount));
   return billedByToken && !counted
     ? "cost unknown: the API returned no token counts"
-    : `price unknown for ${model.id}`;
+    : `price unknown for ${model.id}${model.price?.upToInputTokens ? " with a prompt this long" : ""}`;
 }
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -268,16 +272,18 @@ export async function runMediaAnalysis(
     const blocked = await budgetGuard();
     if (blocked) return blocked;
 
-    const result = await provider.analyzeMedia({
-      model: model.id,
-      ...first,
-      more: more.length > 0 ? more : undefined,
-      prompt: args.prompt ?? spec.defaultPrompt,
-      inlineThresholdBytes: spec.inlineThresholdBytes,
-      processingTimeoutMs: spec.processingTimeoutMs,
-      temperature: args.temperature,
-      maxOutputTokens: args.max_output_tokens,
-    });
+    const result = await callModel(selected, spec.capability, () =>
+      provider.analyzeMedia({
+        model: model.id,
+        ...first,
+        more: more.length > 0 ? more : undefined,
+        prompt: args.prompt ?? spec.defaultPrompt,
+        inlineThresholdBytes: spec.inlineThresholdBytes,
+        processingTimeoutMs: spec.processingTimeoutMs,
+        temperature: args.temperature,
+        maxOutputTokens: args.max_output_tokens,
+      }),
+    );
 
     const cost = await recordCall({
       tool: spec.toolName,

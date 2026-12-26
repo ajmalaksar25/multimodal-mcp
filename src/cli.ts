@@ -26,8 +26,9 @@ import {
 import { detectVideoMimeType } from "./lib/video.js";
 import {
   type Capability,
-  type ProviderModel,
+  listModels,
   priceLabel,
+  qualifiedId,
 } from "./models/registry.js";
 import {
   type Backend,
@@ -41,7 +42,6 @@ import { handleAnalyzeVideo } from "./tools/analyzeVideo.js";
 import { handleGenerateImage } from "./tools/generateImage.js";
 import { handleGenerateText } from "./tools/generateText.js";
 import { handleGenerateVideo } from "./tools/generateVideo.js";
-import { handleListModels } from "./tools/listModels.js";
 
 const HELP = `multimodal-mcp — Google multimodal models for agents and the terminal
 
@@ -54,8 +54,8 @@ Commands:
   serve                          Run the MCP server over stdio (for Claude Code, etc.)
   login                          Store credentials, encrypted, under ~/.multimodal-mcp
   logout                         Delete the stored credentials
-  models [--capability c] [--provider p] [--include-paid] [--json]
-                                 List models in the registry
+  models [--capability c] [--provider p] [--include-paid] [--refresh] [--json]
+                                 List the models on offer (--refresh asks the providers now)
   text <prompt> [--model m] [--backend b]
                                  Generate text
   analyze <file|url>... [--prompt p] [--model m] [--backend b]
@@ -66,14 +66,14 @@ Commands:
                                  Generate or edit an image (repeat --ref for image-to-image)
   video <prompt> [--out dir] [--model m] [--ref path] [--duration 8]
            [--aspect 16:9] [--resolution 720p] [--audio] [--confirm-paid]
-                                 Generate a video (Veo; long-running, paid — needs --confirm-paid)
+                                 Generate a video (long-running, paid — needs --confirm-paid)
   stats [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--by-day] [--json]
                                  Show local usage: calls, tokens, and estimated cost
   dashboard [--port 7777] [--open]
                                  Serve the usage dashboard (local web UI) until Ctrl+C
 
 Providers: gemini (GEMINI_API_KEY), vertex (GCP_PROJECT_ID + ADC), openai (OPENAI_API_KEY).
-Pass --provider <id> (or a provider-qualified model, e.g. openai:gpt-image-1) to route.
+Pass --provider <id> (or a provider-qualified model, e.g. openai:<model id>) to route.
 Set MULTIMODAL_GOOGLE_BACKEND (gemini|vertex) or MULTIMODAL_DEFAULT_PROVIDER to change the default.
 Usage is logged locally to ~/.multimodal-mcp/usage.jsonl (set MULTIMODAL_MCP_NO_USAGE_LOG=1 to disable).
 Set DAILY_BUDGET_USD to refuse model calls once today's estimated spend reaches it.
@@ -94,10 +94,6 @@ function fail(message: string): never {
   console.error(message);
   process.exitCode = 1;
   throw new CliExit(message);
-}
-
-function textOf(result: CliResult): string {
-  return result.content?.[0]?.text ?? "";
 }
 
 // The answer goes to stdout; what the call cost goes to stderr, so piping the
@@ -280,28 +276,25 @@ export function makePrompter(
 type Values = ReturnType<typeof parse>["values"];
 
 export async function cmdModels(values: Values): Promise<void> {
-  const result = (await handleListModels({
+  const models = await listModels({
     capability: values.capability as Capability | undefined,
     provider: values.provider,
-    include_paid: values["include-paid"] ? true : undefined,
-  })) as CliResult;
-  if (result.isError) fail(textOf(result));
+    includePaid: values["include-paid"] ? true : undefined,
+    refresh: values.refresh,
+  });
   if (values.json) {
-    console.log(textOf(result));
+    const rows = models.map((m) => ({ ...m, qualifiedId: qualifiedId(m) }));
+    console.log(JSON.stringify({ models: rows, count: rows.length }, null, 2));
     return;
   }
-  const sc = result.structuredContent as
-    | { models: Array<ProviderModel & { qualifiedId: string }>; count: number }
-    | undefined;
-  if (!sc) return;
-  for (const m of sc.models) {
+  for (const m of models) {
     const tier = m.costTier ? `, ${m.costTier}` : "";
     const price = priceLabel(m);
     console.log(
-      `${m.qualifiedId}  [${m.provider}${tier}]  ${m.capabilities.join(", ")}${price ? `  ~${price}` : ""}`,
+      `${qualifiedId(m)}  [${m.provider}${tier}]  ${m.capabilities.join(", ")}${price ? `  ~${price}` : ""}`,
     );
   }
-  console.log(`\n${sc.count} models`);
+  console.log(`\n${models.length} models`);
 }
 
 async function cmdText(prompt: string, values: Values): Promise<void> {
@@ -542,6 +535,7 @@ function parse() {
       capability: { type: "string" },
       provider: { type: "string" },
       "include-paid": { type: "boolean" },
+      refresh: { type: "boolean" },
       since: { type: "string" },
       until: { type: "string" },
       "by-day": { type: "boolean" },

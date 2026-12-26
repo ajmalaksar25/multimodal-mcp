@@ -1,22 +1,26 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isOffline, openaiBaseUrl, requireOpenAIKey } from "../lib/env.js";
+import { openaiBaseUrl, requireOpenAIKey } from "../lib/env.js";
 import { isUrl } from "../lib/paths.js";
-import type { Capability, ProviderModel } from "../models/model.js";
+import {
+  type Capability,
+  newestOf,
+  type ProviderModel,
+} from "../models/model.js";
 import type {
   AnalyzeMediaOptions,
   GenerateImageOptions,
   GenerateImageResult,
   GenerateResult,
   GenerateTextOptions,
+  ListedModel,
   Provider,
 } from "./types.js";
 
 // Thin overlay + static fallback for OpenAI: GET /v1/models returns neither
 // pricing nor capabilities, so this table supplies prices, cost tiers, and
 // capability corrections for the ids that matter, and doubles as the offline
-// seed. Small and maintained — a price overlay, not a model registry. Prices
-// are approximate (gpt-image bills per token; we estimate per image).
+// seed. Small and maintained — a price overlay, not a model registry.
 interface CatalogEntry {
   id: string;
   displayName?: string;
@@ -27,42 +31,72 @@ interface CatalogEntry {
   price?: ProviderModel["price"];
 }
 
+// The same for GPT Image 2, 2.5 and 2.6.
+const GPT_IMAGE_PRICE: ProviderModel["price"] = {
+  per1MInput: 5,
+  per1MImageInput: 8,
+  per1MImageOutput: 30,
+  source: "overlay",
+};
+
+// Prices: USD, Standard tier, read 2026-12-26 from
+// https://developers.openai.com/api/docs/pricing.
 const OPENAI_CATALOG: CatalogEntry[] = [
+  {
+    id: "gpt-6-luna",
+    displayName: "GPT-6 Luna",
+    description:
+      "Cheap reasoning model for text and images. Doesn't take a temperature.",
+    capabilities: ["text", "image_understanding"],
+    costTier: "cheap",
+    price: {
+      per1MInput: 0.1,
+      per1MCachedInput: 0.01,
+      per1MOutput: 0.5,
+      upToInputTokens: 272_000,
+      source: "overlay",
+    },
+  },
   {
     id: "gpt-4o-mini",
     displayName: "GPT-4o mini",
-    description: "Cheap, fast multimodal chat + vision. Good default.",
+    description: "OpenAI shuts it down on 2027-01-14; use gpt-6-luna.",
     capabilities: ["text", "image_understanding"],
     costTier: "cheap",
     contextWindow: 128_000,
-    price: { per1MInput: 0.15, per1MOutput: 0.6, source: "overlay" },
+    price: {
+      per1MInput: 0.15,
+      per1MCachedInput: 0.075,
+      per1MOutput: 0.6,
+      source: "overlay",
+    },
   },
   {
-    id: "gpt-image-1",
-    displayName: "GPT Image 1",
-    description:
-      "OpenAI image generation + editing (gpt-image). Token-billed; per-image cost is approximate.",
+    id: "gpt-image-2.6-flare",
+    displayName: "GPT Image 2.6 Flare",
+    description: "Fast image generation and editing, for quick iterations.",
     capabilities: ["image_generation"],
     costTier: "paid",
-    price: { perImage: 0.04, source: "overlay" },
+    price: GPT_IMAGE_PRICE,
   },
   {
-    id: "gpt-image-1-mini",
-    displayName: "GPT Image 1 Mini",
-    description: "Cheaper OpenAI image generation + editing.",
+    id: "gpt-image-2.6-sunburst",
+    displayName: "GPT Image 2.6 Sunburst",
+    description: "Image generation and precise edits with fine detail.",
     capabilities: ["image_generation"],
-    costTier: "cheap",
-    price: { perImage: 0.01, source: "overlay" },
+    costTier: "paid",
+    price: GPT_IMAGE_PRICE,
   },
 ];
 
 const CATALOG_BY_ID = new Map(OPENAI_CATALOG.map((e) => [e.id, e]));
 
-// Curated default per capability (used only when the caller names no model).
-const OPENAI_DEFAULTS: Partial<Record<Capability, string>> = {
-  text: "gpt-4o-mini",
-  image_understanding: "gpt-4o-mini",
-  image_generation: "gpt-image-1",
+// The families a default is taken from, cheapest first (see newestOf).
+const CHAT_FAMILIES = [/^gpt-([\d.]+)-luna$/, /^gpt-([\d.]+)o?-mini$/];
+const DEFAULT_FAMILIES: Partial<Record<Capability, RegExp[]>> = {
+  text: CHAT_FAMILIES,
+  image_understanding: CHAT_FAMILIES,
+  image_generation: [/^gpt-image-([\d.]+)-flare$/, /^gpt-image-([\d.]+)$/],
 };
 
 // OpenAI's model list has no capability field, so infer from the id.
@@ -81,16 +115,20 @@ function inferCapabilities(id: string): Capability[] {
 }
 
 function toModel(id: string): ProviderModel {
-  const overlay = CATALOG_BY_ID.get(id);
+  // A dated snapshot costs what its alias does.
+  const overlay = CATALOG_BY_ID.get(id.replace(/-\d{4}-\d{2}-\d{2}$/, ""));
   return {
     id,
     provider: "openai",
-    displayName: overlay?.displayName ?? id,
+    displayName: (overlay?.id === id && overlay.displayName) || id,
     description: overlay?.description,
     capabilities: overlay?.capabilities ?? inferCapabilities(id),
     contextWindow: overlay?.contextWindow,
-    costTier: overlay?.costTier,
-    price: overlay?.price,
+    costTier:
+      overlay?.costTier ?? (/^gpt-image-/.test(id) ? "paid" : undefined),
+    price:
+      overlay?.price ??
+      (/^gpt-image-2(\D|$)/.test(id) ? GPT_IMAGE_PRICE : undefined),
   };
 }
 
@@ -103,8 +141,7 @@ function outputMime(format?: string): string {
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 
 // Native OpenAI connector. Text + image analysis via chat/completions, image
-// generation/editing via the Images API. Discovery is live GET /v1/models with
-// the overlay layered on; falls back to the overlay when discovery fails.
+// generation/editing via the Images API.
 export class OpenAIProvider implements Provider {
   readonly id = "openai";
 
@@ -147,25 +184,26 @@ export class OpenAIProvider implements Provider {
     });
   }
 
-  async listModels(): Promise<ProviderModel[]> {
-    const fallback = () => OPENAI_CATALOG.map((e) => toModel(e.id));
-    if (isOffline()) return fallback();
-    try {
-      const res = await this.json<{ data?: Array<{ id: string }> }>("/models", {
-        method: "GET",
-      });
-      const models = (res.data ?? [])
-        .map((m) => m.id)
-        .filter(Boolean)
-        .map((id) => toModel(id));
-      return models.length > 0 ? models : fallback();
-    } catch {
-      return fallback();
-    }
+  async discoverModels(): Promise<ListedModel[]> {
+    const res = await this.json<{ data?: Array<{ id: string }> }>("/models", {
+      method: "GET",
+    });
+    return (res.data ?? []).filter((m) => m.id).map(({ id }) => ({ id }));
   }
 
-  defaultModelId(capability: Capability): string | undefined {
-    return OPENAI_DEFAULTS[capability];
+  describeModel({ id }: ListedModel): ProviderModel {
+    return toModel(id);
+  }
+
+  bundledModels(): ProviderModel[] {
+    return OPENAI_CATALOG.map((e) => toModel(e.id));
+  }
+
+  defaultModel(
+    capability: Capability,
+    models: ProviderModel[],
+  ): ProviderModel | undefined {
+    return newestOf(DEFAULT_FAMILIES[capability] ?? [], models);
   }
 
   async validate(): Promise<void> {
@@ -282,6 +320,10 @@ export class OpenAIProvider implements Provider {
         ? {
             promptTokens: json.usage.input_tokens,
             completionTokens: json.usage.output_tokens,
+            imageInputTokens: json.usage.input_tokens_details?.image_tokens,
+            imageTokens:
+              json.usage.output_tokens_details?.image_tokens ??
+              json.usage.output_tokens,
           }
         : undefined,
     };
@@ -302,6 +344,7 @@ export class OpenAIProvider implements Provider {
         ? {
             promptTokens: json.usage.prompt_tokens,
             completionTokens: json.usage.completion_tokens,
+            cachedTokens: json.usage.prompt_tokens_details?.cached_tokens,
           }
         : undefined,
     };
@@ -319,10 +362,19 @@ interface ChatResponse {
     message?: { content?: string | null; refusal?: string | null };
     finish_reason?: string;
   }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
+  };
 }
 
 interface ImageResponse {
   data?: Array<{ b64_json?: string }>;
-  usage?: { input_tokens?: number; output_tokens?: number };
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    input_tokens_details?: { image_tokens?: number };
+    output_tokens_details?: { image_tokens?: number };
+  };
 }

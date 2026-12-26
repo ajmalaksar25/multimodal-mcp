@@ -70,7 +70,9 @@ export interface TokenUsage {
   completionTokens?: number; // includes thoughtsTokens and imageTokens
   thoughtsTokens?: number;
   cachedTokens?: number; // part of promptTokens
+  imageInputTokens?: number; // part of promptTokens
   imageTokens?: number; // generated image output
+  videoTokens?: number; // generated video output
 }
 
 export interface GenerateResult {
@@ -105,18 +107,34 @@ export interface GenerateVideoResult {
   usage?: TokenUsage & { videoSeconds?: number; videoCount?: number };
 }
 
+// A model as the provider's own list returns it.
+export interface ListedModel {
+  id: string;
+  displayName?: string;
+  description?: string;
+  contextWindow?: number;
+}
+
 // A pluggable connector. Adding a provider = implementing this once; the
 // registry discovers its models live and routes calls to it — no per-model
 // hardcoding anywhere else.
 export interface Provider {
   readonly id: string;
-  // Live discovery; a connector falls back to a static seed on failure so the
-  // surface never goes dark when an upstream list call fails.
-  listModels(): Promise<ProviderModel[]>;
-  // The curated default model id for a capability (used only when the caller
-  // names no model), or undefined to let the registry pick the cheapest match.
-  defaultModelId(capability: Capability): string | undefined;
-  // What is known about an id that listModels doesn't return, such as a retired
+  // The models this account can call, asked of the provider. Throws when the
+  // provider can't be asked; the registry saves the list and handles failures.
+  discoverModels(): Promise<ListedModel[]>;
+  // Adds what the provider's list leaves out: capabilities, price, cost tier.
+  describeModel(listed: ListedModel): ProviderModel;
+  // What to offer while the provider can't be asked, so the surface never goes
+  // dark.
+  bundledModels(): ProviderModel[];
+  // The model to use for a capability when the caller names none, out of the
+  // ones on offer, or undefined to let the registry pick the cheapest match.
+  defaultModel(
+    capability: Capability,
+    models: ProviderModel[],
+  ): ProviderModel | undefined;
+  // What is known about an id the provider doesn't list, such as a retired
   // one the API still accepts, so its calls can be priced.
   knownModel?(id: string): ProviderModel | undefined;
   // Auth/connectivity check (lists one model). Throws if creds are rejected.

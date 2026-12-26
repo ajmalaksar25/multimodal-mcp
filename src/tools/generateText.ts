@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { callModel } from "../models/registry.js";
 import {
   backendInput,
   budgetGuard,
@@ -61,13 +62,15 @@ export async function handleGenerateText(args: GenerateTextArgs) {
     const blocked = await budgetGuard();
     if (blocked) return blocked;
 
-    const result = await provider.generateText({
-      model: model.id,
-      prompt: args.prompt,
-      system: args.system,
-      temperature: args.temperature,
-      maxOutputTokens: args.max_output_tokens,
-    });
+    const result = await callModel(selected, "text", () =>
+      provider.generateText({
+        model: model.id,
+        prompt: args.prompt,
+        system: args.system,
+        temperature: args.temperature,
+        maxOutputTokens: args.max_output_tokens,
+      }),
+    );
     const cost = await recordCall({
       tool: "generate_text",
       providerId: provider.id,

@@ -4,7 +4,7 @@ import {
   resolveOutputDir,
   timestampedFilename,
 } from "../lib/output.js";
-import { effectiveCostTier } from "../models/registry.js";
+import { callModel, effectiveCostTier } from "../models/registry.js";
 import {
   assertCapability,
   backendInput,
@@ -20,7 +20,7 @@ import {
 export const generateVideoConfig = {
   title: "Generate Video",
   description:
-    "Generate a video from a text prompt (and optionally a first-frame image) via a provider's video model (e.g. Google Veo). This is a long-running call — it submits the job, polls to completion (30s–several minutes), downloads the result, and returns the saved file path(s). Video models are paid; pass confirm_paid: true. Defaults to veo-3.1-fast-generate-preview.",
+    "Generate a video from a text prompt (and optionally a first-frame image) via a provider's video model. This is a long-running call — it waits until the video is ready (30s–several minutes), downloads it, and returns the saved file path(s). Video models are paid; pass confirm_paid: true. Defaults to a fast video model.",
   inputSchema: {
     prompt: z
       .string()
@@ -57,7 +57,7 @@ export const generateVideoConfig = {
     generate_audio: z
       .boolean()
       .optional()
-      .describe("Generate audio along with the video (Veo)."),
+      .describe("Generate audio along with the video (provider-dependent)."),
     n: z
       .number()
       .int()
@@ -68,7 +68,7 @@ export const generateVideoConfig = {
       .string()
       .optional()
       .describe(
-        "Model id (optionally 'provider:nativeId'). Defaults to veo-3.1-fast-generate-preview.",
+        "Model id (optionally 'provider:nativeId'). Defaults to a fast video model.",
       ),
     output_dir: z
       .string()
@@ -137,7 +137,8 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
     );
     if (capError) return capError;
 
-    if (!provider.generateVideo) {
+    const generate = provider.generateVideo?.bind(provider);
+    if (!generate) {
       return errorResult(
         `Provider "${provider.id}" does not support video generation yet.`,
       );
@@ -161,20 +162,22 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       ? await loadInlineImages(args.input_images)
       : undefined;
 
-    const result = await provider.generateVideo({
-      model: model.id,
-      prompt: args.prompt,
-      outputDir,
-      filenameFn: (mimeType, index) =>
-        timestampedFilename(extensionFromMime(mimeType), index),
-      durationSec: args.duration_sec,
-      aspectRatio: args.aspect_ratio,
-      resolution: args.resolution,
-      negativePrompt: args.negative_prompt,
-      generateAudio: args.generate_audio,
-      n: args.n,
-      inputImages,
-    });
+    const result = await callModel(selected, "video_generation", () =>
+      generate({
+        model: model.id,
+        prompt: args.prompt,
+        outputDir,
+        filenameFn: (mimeType, index) =>
+          timestampedFilename(extensionFromMime(mimeType), index),
+        durationSec: args.duration_sec,
+        aspectRatio: args.aspect_ratio,
+        resolution: args.resolution,
+        negativePrompt: args.negative_prompt,
+        generateAudio: args.generate_audio,
+        n: args.n,
+        inputImages,
+      }),
+    );
 
     if (result.files.length === 0) {
       return errorResult(

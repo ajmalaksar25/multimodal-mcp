@@ -4,7 +4,7 @@ import {
   resolveOutputDir,
   timestampedFilename,
 } from "../lib/output.js";
-import { effectiveCostTier } from "../models/registry.js";
+import { callModel, effectiveCostTier } from "../models/registry.js";
 import {
   assertCapability,
   backendInput,
@@ -91,7 +91,7 @@ export const generateImageConfig = {
       .string()
       .optional()
       .describe(
-        "Model id (optionally 'provider:nativeId'). Defaults to gemini-3.1-flash-lite-image. Paid options: nano-banana-pro-preview, gemini-3-pro-image, openai:gpt-image-1.",
+        "Model id (optionally 'provider:nativeId'). Defaults to a cheap image model. For others, call list_models with capability 'image_generation'.",
       ),
     output_dir: z
       .string()
@@ -183,22 +183,24 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       ? await loadInlineImages(args.input_images)
       : undefined;
 
-    const result = await provider.generateImage({
-      model: model.id,
-      prompt: args.prompt,
-      outputDir,
-      filenameFn: (mimeType, index) =>
-        timestampedFilename(extensionFromMime(mimeType), index),
-      temperature: args.temperature,
-      inputImages,
-      aspectRatio: args.aspect_ratio,
-      imageSize: args.image_size,
-      size: args.size,
-      n: args.n,
-      quality: args.quality,
-      background: args.background,
-      outputFormat: args.output_format,
-    });
+    const result = await callModel(selected, "image_generation", () =>
+      provider.generateImage({
+        model: model.id,
+        prompt: args.prompt,
+        outputDir,
+        filenameFn: (mimeType, index) =>
+          timestampedFilename(extensionFromMime(mimeType), index),
+        temperature: args.temperature,
+        inputImages,
+        aspectRatio: args.aspect_ratio,
+        imageSize: args.image_size,
+        size: args.size,
+        n: args.n,
+        quality: args.quality,
+        background: args.background,
+        outputFormat: args.output_format,
+      }),
+    );
 
     const cost = await recordCall({
       tool: "generate_image",

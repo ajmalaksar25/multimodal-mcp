@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  type Capability,
   clearModelCache,
   defaultProviderId,
   effectiveCostTier,
@@ -293,14 +294,16 @@ describe("current Google models and prices", () => {
   it("offers no model id that Google has shut down", async () => {
     // https://ai.google.dev/gemini-api/docs/deprecations and the Vertex AI
     // model-versions page, 2026-12-26.
-    const ids = (await listModels()).map((m) => m.id);
+    const models = await listModels();
+    const ids = models.map((m) => m.id);
     expect(ids).not.toContain("gemini-2.5-flash");
     expect(ids).not.toContain("gemini-2.5-pro");
     expect(ids).not.toContain("gemini-3-pro-image-preview");
-    expect(google.defaultModelId("text")).toBe("gemini-3.5-flash-lite");
-    expect(google.defaultModelId("image_generation")).toBe(
-      "gemini-3.1-flash-lite-image",
-    );
+    expect(ids.some((id) => id.startsWith("veo-3"))).toBe(false);
+    const byDefault = (c: Capability) => google.defaultModel(c, models)?.id;
+    expect(byDefault("text")).toBe("gemini-3.5-flash-lite");
+    expect(byDefault("image_generation")).toBe("gemini-3.1-flash-lite-image");
+    expect(byDefault("video_generation")).toBe("gemini-omni-1.2-flash");
   });
 
   it("prices a retired id as the model Google serves for it", async () => {

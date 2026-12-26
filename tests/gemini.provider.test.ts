@@ -337,6 +337,107 @@ describe("gemini provider", () => {
     ).rejects.toThrow(/bad prompt/);
   });
 
+  describe("video with Gemini Omni", () => {
+    const usage = {
+      total_input_tokens: 20,
+      total_output_tokens: 23_168,
+      total_thought_tokens: 932,
+      output_tokens_by_modality: [{ modality: "video", tokens: 23_168 }],
+    };
+    const uri = "https://generativelanguage.googleapis.com/v1beta/files/ab-1";
+    const ask = (more: object = {}) =>
+      gemini.generateVideo({
+        model: "gemini-omni-1.2-flash",
+        prompt: "a wave",
+        outputDir: tmp,
+        filenameFn: (_mime, i) => `clip-${i}.mp4`,
+        pollIntervalMs: 1,
+        ...more,
+      });
+
+    it("waits for the clip in the Files API and saves it", async () => {
+      const create = vi.fn().mockResolvedValue({
+        output_video: { uri, mime_type: "video/mp4" },
+        usage,
+      });
+      const get = vi
+        .fn()
+        .mockResolvedValueOnce({ state: "PROCESSING" })
+        .mockResolvedValueOnce({ state: "ACTIVE" });
+      const download = vi.fn(({ downloadPath }: { downloadPath: string }) =>
+        writeFile(downloadPath, "fake-mp4"),
+      );
+      gemini.setClient(
+        "gemini",
+        fakeClient({ interactions: { create }, files: { get, download } }),
+      );
+
+      const result = await ask({
+        durationSec: 4,
+        aspectRatio: "9:16",
+        resolution: "720P",
+        inputImages: [{ data: "aW1n", mimeType: "image/png" }],
+      });
+
+      const [body, options] = create.mock.calls[0] as [object, object];
+      expect(body).toEqual({
+        model: "gemini-omni-1.2-flash",
+        input: [
+          { type: "image", data: "aW1n", mime_type: "image/png" },
+          { type: "text", text: "a wave" },
+        ],
+        response_format: {
+          type: "video",
+          delivery: "uri",
+          aspect_ratio: "9:16",
+          resolution: "720p",
+          duration: "4s",
+        },
+      });
+      // A second attempt could bill a second clip.
+      expect(options).toMatchObject({ maxRetries: 0 });
+      expect(get).toHaveBeenCalledWith({ name: "files/ab-1" });
+      expect(result.files).toEqual([
+        {
+          path: join(tmp, "clip-0.mp4"),
+          mimeType: "video/mp4",
+          bytes: 8,
+          durationSec: 4,
+        },
+      ]);
+      expect(result.usage).toMatchObject({
+        promptTokens: 20,
+        completionTokens: 24_100,
+        videoTokens: 23_168,
+      });
+    });
+
+    it("says where the paid clip is when the download fails", async () => {
+      gemini.setClient(
+        "gemini",
+        fakeClient({
+          interactions: {
+            create: vi.fn().mockResolvedValue({ output_video: { uri }, usage }),
+          },
+          files: {
+            get: vi.fn().mockResolvedValue({ state: "ACTIVE" }),
+            download: vi.fn().mockRejectedValue(new Error("disk full")),
+          },
+        }),
+      );
+      await expect(ask()).rejects.toThrow(/files\/ab-1.*disk full/);
+    });
+
+    it("refuses what the model can't do before paying for it", async () => {
+      const create = vi.fn();
+      gemini.setClient("gemini", fakeClient({ interactions: { create } }));
+      await expect(ask({ n: 2, negativePrompt: "rain" })).rejects.toThrow(
+        /negative_prompt.*n \(/,
+      );
+      expect(create).not.toHaveBeenCalled();
+    });
+  });
+
   it("deletes an upload that never becomes ACTIVE", async () => {
     const upload = vi
       .fn()

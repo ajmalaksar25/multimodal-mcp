@@ -16,9 +16,12 @@ export type CostTier = "free" | "cheap" | "paid";
 // USD. A price left out makes the cost of a call that needs it unknown.
 export interface ModelPrice {
   per1MInput?: number;
+  per1MImageInput?: number; // when images cost something else than per1MInput
   per1MCachedInput?: number;
   per1MOutput?: number; // text and thinking
   per1MImageOutput?: number;
+  per1MVideoOutput?: number;
+  upToInputTokens?: number; // longer prompts have another price, not kept here
   // When the response doesn't count image tokens. Without a per1MInput it is
   // the whole price of an image.
   perImage?: number;
@@ -70,7 +73,9 @@ export interface UsageCounts {
   completionTokens?: number; // includes thoughtsTokens and imageTokens
   thoughtsTokens?: number;
   cachedTokens?: number;
+  imageInputTokens?: number;
   imageTokens?: number;
+  videoTokens?: number;
   imageCount?: number;
   imageSize?: string;
   videoSeconds?: number;
@@ -110,13 +115,27 @@ function costOf(p: ModelPrice, usage: UsageCounts): number {
     Number.NaN;
   if (imageCount && p.per1MInput == null) return imageCount * perImage;
   if (promptTokens == null) return Number.NaN;
+  if (p.upToInputTokens != null && promptTokens > p.upToInputTokens) {
+    return Number.NaN;
+  }
 
   const at = (tokens: number, per1M = Number.NaN): number =>
     tokens === 0 ? 0 : (tokens / 1_000_000) * per1M;
   const cached = usage.cachedTokens ?? 0;
+  const images = p.per1MImageInput != null ? (usage.imageInputTokens ?? 0) : 0;
   const input =
-    at(promptTokens - cached, p.per1MInput) + at(cached, p.per1MCachedInput);
+    at(promptTokens - cached - images, p.per1MInput) +
+    at(images, p.per1MImageInput) +
+    at(cached, p.per1MCachedInput);
 
+  if (p.per1MVideoOutput != null) {
+    const video = usage.videoTokens ?? Number.NaN;
+    return (
+      input +
+      at(video, p.per1MVideoOutput) +
+      at((completionTokens ?? video) - video, p.per1MOutput)
+    );
+  }
   if (imageTokens != null) {
     return (
       input +
@@ -141,8 +160,34 @@ export function priceLabel(model: ProviderModel): string | undefined {
   const parts: string[] = [];
   if (p.per1MInput != null) parts.push(`$${p.per1MInput}/1M in`);
   if (p.perImage != null) parts.push(`$${p.perImage}/img`);
+  else if (p.per1MImageOutput != null)
+    parts.push(`$${p.per1MImageOutput}/1M image out`);
+  else if (p.per1MVideoOutput != null)
+    parts.push(`$${p.per1MVideoOutput}/1M video out`);
   else if (p.perSecond != null) parts.push(`$${p.perSecond}/s`);
   else if (p.perVideo != null) parts.push(`$${p.perVideo}/clip`);
   else if (p.per1MOutput != null) parts.push(`$${p.per1MOutput}/1M out`);
   return parts.length > 0 ? parts.join(", ") : undefined;
+}
+
+// The newest model of the first family that has one, for picking a default that
+// is on offer today instead of naming a model that will be retired. A family is
+// a pattern whose first group is the version. A model with a known price goes
+// before a newer one without.
+export function newestOf(
+  families: RegExp[],
+  models: ProviderModel[],
+): ProviderModel | undefined {
+  for (const family of families) {
+    const members = models
+      .map((model) => ({ model, version: Number(family.exec(model.id)?.[1]) }))
+      .filter(({ version }) => !Number.isNaN(version))
+      .sort(
+        (a, b) =>
+          Number(b.model.price != null) - Number(a.model.price != null) ||
+          b.version - a.version,
+      );
+    if (members[0]) return members[0].model;
+  }
+  return undefined;
 }

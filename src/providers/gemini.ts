@@ -326,12 +326,121 @@ function shapeUsage(response: GenerateContentResponse): TokenUsage | undefined {
 const VIDEO_GEN_TIMEOUT_MS = 10 * 60_000;
 const VIDEO_POLL_INTERVAL_MS = 10_000;
 
-// Veo video generation is a long-running operation: submit → poll until done →
-// download. Blocks the single tool call to completion (like the Files API path)
-// and returns file paths — the same ergonomics as generateImage.
-export async function generateVideo(
-  opts: Backended<GenerateVideoOptions> & { pollIntervalMs?: number },
-): Promise<GenerateVideoResult> {
+type VideoCall = Backended<GenerateVideoOptions> & { pollIntervalMs?: number };
+
+// Blocks the single tool call to completion (like the Files API path) and
+// returns file paths — the same ergonomics as generateImage.
+export function generateVideo(opts: VideoCall): Promise<GenerateVideoResult> {
+  return /omni/.test(opts.model) ? omniVideo(opts) : veoVideo(opts);
+}
+
+// Gemini Omni answers in one call and leaves the clip in the Files API, because
+// an answer can't carry more than 4 MB.
+// https://aistudio.google.com/docs/omni
+async function omniVideo(opts: VideoCall): Promise<GenerateVideoResult> {
+  const unsupported = [
+    opts.negativePrompt && "negative_prompt (say it in the prompt instead)",
+    opts.generateAudio === false && "generate_audio: false (it adds sound)",
+    opts.n != null && opts.n > 1 && "n (call once per clip)",
+  ].filter(Boolean);
+  if (unsupported.length > 0) {
+    throw new Error(`${opts.model} doesn't take ${unsupported.join(", ")}.`);
+  }
+  const client = await getClient(opts.backend);
+  const timeoutMs = opts.processingTimeoutMs ?? VIDEO_GEN_TIMEOUT_MS;
+  // Not retried: a request that failed late may have made, and billed, a clip.
+  const interaction = await client.interactions.create(
+    {
+      model: opts.model,
+      input: opts.inputImages?.length
+        ? [
+            ...opts.inputImages.map((img) => ({
+              type: "image" as const,
+              data: img.data,
+              mime_type: img.mimeType,
+            })),
+            { type: "text" as const, text: opts.prompt },
+          ]
+        : opts.prompt,
+      response_format: {
+        type: "video",
+        delivery: "uri",
+        aspect_ratio: opts.aspectRatio,
+        resolution: opts.resolution?.toLowerCase(),
+        duration: opts.durationSec != null ? `${opts.durationSec}s` : undefined,
+      },
+    },
+    { timeout: timeoutMs, maxRetries: 0 },
+  );
+
+  const video = interaction.output_video;
+  const files: GenerateVideoResult["files"] = [];
+  if (video?.data || video?.uri) {
+    const mimeType = video.mime_type ?? "video/mp4";
+    const path = join(opts.outputDir, opts.filenameFn(mimeType, 0));
+    if (video.data) {
+      await writeFile(path, Buffer.from(video.data, "base64"));
+    } else {
+      await downloadWhenReady(client, video.uri ?? "", path, opts, timeoutMs);
+    }
+    const bytes = (await stat(path)).size;
+    files.push({ path, mimeType, bytes, durationSec: opts.durationSec });
+  }
+
+  const u = interaction.usage;
+  const output = (u?.total_output_tokens ?? 0) + (u?.total_thought_tokens ?? 0);
+  return {
+    model: opts.model,
+    status: "complete",
+    files,
+    text: interaction.output_text || undefined,
+    usage: {
+      promptTokens: u?.total_input_tokens,
+      completionTokens: output || undefined,
+      thoughtsTokens: u?.total_thought_tokens,
+      videoTokens: u?.output_tokens_by_modality?.find(
+        (d) => d.modality === "video",
+      )?.tokens,
+      videoCount: files.length,
+      videoSeconds: opts.durationSec,
+    },
+  };
+}
+
+// The clip is paid for by now, so every failure says where it still is.
+async function downloadWhenReady(
+  client: GoogleGenAI,
+  uri: string,
+  downloadPath: string,
+  opts: VideoCall,
+  timeoutMs: number,
+): Promise<void> {
+  const name = /files\/[A-Za-z0-9_-]+/.exec(uri)?.[0];
+  if (!name) throw new Error(`The clip is at an unexpected address: ${uri}`);
+  try {
+    const get = () => withRetry(() => client.files.get({ name }));
+    const file = await pollUntil(
+      await get(),
+      get,
+      (f) => f.state !== "PROCESSING",
+      {
+        intervalMs: opts.pollIntervalMs ?? 5000,
+        timeoutMs,
+        label: `Video processing (${opts.model})`,
+      },
+    );
+    if (file.state === "FAILED") throw new Error("Google could not process it");
+    await client.files.download({ file: name, downloadPath });
+  } catch (error) {
+    throw new Error(
+      `The clip was made but not downloaded (Google keeps ${name} for 48 hours): ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+}
+
+// Veo is a long-running operation: submit → poll until done → download.
+async function veoVideo(opts: VideoCall): Promise<GenerateVideoResult> {
   const client = await getClient(opts.backend);
   const first = opts.inputImages?.[0];
   const image = first

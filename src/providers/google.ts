@@ -1,6 +1,9 @@
-import type { Model } from "@google/genai";
-import { isOffline } from "../lib/env.js";
-import type { Capability, ModelPrice, ProviderModel } from "../models/model.js";
+import {
+  type Capability,
+  type ModelPrice,
+  newestOf,
+  type ProviderModel,
+} from "../models/model.js";
 import {
   type Backend,
   analyzeMedia as geminiAnalyzeMedia,
@@ -18,6 +21,7 @@ import type {
   GenerateTextOptions,
   GenerateVideoOptions,
   GenerateVideoResult,
+  ListedModel,
   Provider,
 } from "./types.js";
 
@@ -26,8 +30,8 @@ import type {
 // list — so this table supplies prices, cost tiers, and capability corrections
 // for the handful of models whose id doesn't reveal what they do (e.g.
 // "nano-banana-pro-preview"). It is intentionally small: a maintained price
-// overlay, not a model registry. When discovery fails (or offline mode), it
-// also serves as the static seed so the surface never goes dark.
+// overlay, not a model registry. It is also what is offered while Google can't
+// be asked (or in offline mode).
 //
 // Token and image prices: USD, paid Standard tier, read 2026-12-26 from
 // https://ai.google.dev/gemini-api/docs/pricing (Vertex AI:
@@ -145,32 +149,18 @@ const GEMINI_CATALOG: CatalogEntry[] = [
     },
   },
   {
-    id: "veo-3.1-generate-preview",
-    displayName: "Veo 3.1 (preview)",
+    id: "gemini-omni-1.2-flash",
+    displayName: "Gemini Omni 1.2 Flash",
     description:
-      "Text-to-video and image-to-video with audio; preview, paid. Requires confirm_paid: true. Long-running (30s–several min).",
+      "Video with sound from text or images, 3 to 15 s, up to 4K; paid. 720p costs about $0.07 per second. Requires confirm_paid: true.",
     capabilities: ["video_generation"],
     costTier: "paid",
-    // Approximate per-second pricing (with audio); overlay estimate.
-    price: { perSecond: 0.4, source: "overlay" },
-  },
-  {
-    id: "veo-3.1-fast-generate-preview",
-    displayName: "Veo 3.1 Fast (preview)",
-    description:
-      "Faster, cheaper Veo 3.1 video generation; preview, paid. Requires confirm_paid: true.",
-    capabilities: ["video_generation"],
-    costTier: "paid",
-    price: { perSecond: 0.15, source: "overlay" },
-  },
-  {
-    id: "veo-3.1-lite-generate-preview",
-    displayName: "Veo 3.1 Lite (preview)",
-    description:
-      "Cheapest Veo 3.1 tier; preview, paid. Requires confirm_paid: true.",
-    capabilities: ["video_generation"],
-    costTier: "paid",
-    price: { perSecond: 0.1, source: "overlay" },
+    price: {
+      per1MInput: 1.5,
+      per1MOutput: 9,
+      per1MVideoOutput: 12,
+      source: "overlay",
+    },
   },
 ];
 
@@ -181,6 +171,7 @@ const CATALOG_BY_ID = new Map(GEMINI_CATALOG.map((e) => [e.id, e]));
 const REPLACED_BY: Record<string, string> = {
   "gemini-2.5-flash": "gemini-3.5-flash-lite",
   "gemini-2.5-pro": "gemini-3.8-flash",
+  "gemini-omni-1.1-flash": "gemini-omni-1.2-flash",
 };
 
 function catalogEntry(id: string): CatalogEntry | undefined {
@@ -196,30 +187,46 @@ function currentPrice(entry?: CatalogEntry): ModelPrice | undefined {
     : entry.price;
 }
 
-// Curated default model per capability — used only when the caller names no
-// model. Not a routing rule and not the model list; just a sensible default the
-// agent can always override.
-const GEMINI_DEFAULTS: Partial<Record<Capability, string>> = {
-  text: "gemini-3.5-flash-lite",
-  image_understanding: "gemini-3.5-flash-lite",
-  video_understanding: "gemini-3.5-flash-lite",
-  audio_understanding: "gemini-3.5-flash-lite",
-  image_generation: "gemini-3.1-flash-lite-image",
-  video_generation: "veo-3.1-fast-generate-preview",
+// The families a default is taken from, cheapest first (see newestOf). Used only
+// when the caller names no model.
+const FLASH = [/^gemini-([\d.]+)-flash-lite$/, /^gemini-([\d.]+)-flash$/];
+const DEFAULT_FAMILIES: Partial<Record<Capability, RegExp[]>> = {
+  text: FLASH,
+  image_understanding: FLASH,
+  video_understanding: FLASH,
+  audio_understanding: FLASH,
+  image_generation: [
+    /^gemini-([\d.]+)-flash-lite-image$/,
+    /^gemini-([\d.]+)-flash-image$/,
+  ],
+  video_generation: [
+    /^gemini-omni-([\d.]+)-flash$/,
+    /^veo-([\d.]+)-fast-generate/, // Vertex AI
+  ],
 };
 
-// Gemini's `supportedActions` only flags `generateContent`, so capabilities are
-// inferred from the id/displayName with a small pattern map (not a per-model
+// Calls this server can make. Google's list says which ones a model takes.
+const CALLS = /^(generateContent|embedContent|predict|predictLongRunning)$/;
+
+// Models that take generateContent for something other than an answer.
+const NOT_FOR_ANSWERS =
+  /-live(-|$)|-live-|transcribe|deep-research|antigravity|computer-use|genie|-decision-/;
+
+// Gemini's `supportedActions` doesn't say what a model generates, so capabilities
+// are inferred from the id/displayName with a small pattern map (not a per-model
 // table). The card is always shown to the LLM, so a missed flag isn't fatal;
 // the overlay corrects the few ids whose name hides their purpose.
 function inferCapabilities(id: string, displayName?: string): Capability[] {
   const s = `${id} ${displayName ?? ""}`.toLowerCase();
   if (/embedding|gemini-embed/.test(s)) return ["embedding"];
-  if (/imagen|\bimage\b|-image(-|$)/.test(s)) return ["image_generation"];
-  if (/\bveo\b|-video(-|$)/.test(s)) return ["video_generation"];
+  if (/imagen|\bimage\b|-image(-|$)|nano-banana/.test(s)) {
+    return ["image_generation"];
+  }
+  if (/\bveo\b|-video(-|$)|gemini-omni/.test(s)) return ["video_generation"];
   if (/\btts\b|-tts(-|$)|text-to-speech|\blyria\b/.test(s)) {
     return ["audio_generation"];
   }
+  if (NOT_FOR_ANSWERS.test(id)) return [];
   return [
     "text",
     "image_understanding",
@@ -242,23 +249,6 @@ function fromCatalog(entry: CatalogEntry, providerId: string): ProviderModel {
   };
 }
 
-// Map a live SDK Model to a ProviderModel, then layer the overlay (price, cost
-// tier, capability corrections) on top of the inferred card.
-function fromLive(m: Model, providerId: string): ProviderModel {
-  const id = (m.name ?? "").replace(/^models\//, "");
-  const overlay = catalogEntry(id);
-  return {
-    id,
-    provider: providerId,
-    displayName: m.displayName ?? overlay?.displayName ?? id,
-    description: m.description ?? overlay?.description,
-    capabilities: overlay?.capabilities ?? inferCapabilities(id, m.displayName),
-    contextWindow: m.inputTokenLimit ?? overlay?.contextWindow,
-    costTier: overlay?.costTier,
-    price: currentPrice(overlay),
-  };
-}
-
 // A Google connector. Instantiated once as `gemini` (AI Studio) and once as
 // `vertex` (Vertex AI); both share the SDK adapter, differing only in the
 // backend used to build the client. This makes `vertex` a peer provider rather
@@ -269,25 +259,49 @@ export class GoogleProvider implements Provider {
     private readonly backend: Backend,
   ) {}
 
-  async listModels(): Promise<ProviderModel[]> {
-    if (isOffline()) return GEMINI_CATALOG.map((e) => fromCatalog(e, this.id));
-    try {
-      const live = await listRawModels(this.backend);
-      const models = live
-        .filter((m) => m.name)
-        .map((m) => fromLive(m, this.id));
-      return models.length > 0
-        ? models
-        : GEMINI_CATALOG.map((e) => fromCatalog(e, this.id));
-    } catch {
-      // Discovery failed (no creds, network, upstream outage) — fall back to
-      // the static seed so list/route keep working.
-      return GEMINI_CATALOG.map((e) => fromCatalog(e, this.id));
-    }
+  async discoverModels(): Promise<ListedModel[]> {
+    return (await listRawModels(this.backend))
+      .filter(
+        ({ supportedActions: calls }) =>
+          !calls?.length || calls.some((c) => CALLS.test(c)),
+      )
+      .map((m) => ({
+        id: (m.name ?? "").replace(/^(publishers\/google\/)?models\//, ""),
+        displayName: m.displayName,
+        description: m.description,
+        contextWindow: m.inputTokenLimit,
+      }))
+      .filter((m) => m.id);
   }
 
-  defaultModelId(capability: Capability): string | undefined {
-    return GEMINI_DEFAULTS[capability];
+  // The provider's own card, with the overlay (price, cost tier, capability
+  // corrections) on top.
+  describeModel(listed: ListedModel): ProviderModel {
+    const { id, displayName } = listed;
+    const overlay = catalogEntry(id);
+    return {
+      id,
+      provider: this.id,
+      displayName: displayName ?? overlay?.displayName ?? id,
+      description: REPLACED_BY[id]
+        ? `Retired: Google answers it with ${REPLACED_BY[id]}.`
+        : (overlay?.description ?? listed.description),
+      capabilities: overlay?.capabilities ?? inferCapabilities(id, displayName),
+      contextWindow: listed.contextWindow ?? overlay?.contextWindow,
+      costTier: overlay?.costTier,
+      price: currentPrice(overlay),
+    };
+  }
+
+  bundledModels(): ProviderModel[] {
+    return GEMINI_CATALOG.map((e) => fromCatalog(e, this.id));
+  }
+
+  defaultModel(
+    capability: Capability,
+    models: ProviderModel[],
+  ): ProviderModel | undefined {
+    return newestOf(DEFAULT_FAMILIES[capability] ?? [], models);
   }
 
   knownModel(id: string): ProviderModel | undefined {

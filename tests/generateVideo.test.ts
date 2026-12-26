@@ -12,7 +12,7 @@ describe("generate_video tool", () => {
   beforeEach(() => {
     process.env.MULTIMODAL_MCP_OUTPUT_DIR = outDir;
     spy = vi.spyOn(gemini, "generateVideo").mockResolvedValue({
-      model: "veo-3.1-fast-generate-preview",
+      model: "gemini-omni-1.2-flash",
       status: "complete",
       files: [
         {
@@ -22,7 +22,13 @@ describe("generate_video tool", () => {
           durationSec: 4,
         },
       ],
-      usage: { videoCount: 1, videoSeconds: 4 },
+      usage: {
+        promptTokens: 20,
+        completionTokens: 24_100,
+        videoTokens: 23_168,
+        videoCount: 1,
+        videoSeconds: 4,
+      },
     });
   });
 
@@ -49,18 +55,19 @@ describe("generate_video tool", () => {
     expect(spy).toHaveBeenCalledWith(
       expect.objectContaining({
         prompt: "a wave crashing",
-        model: "veo-3.1-fast-generate-preview",
+        model: "gemini-omni-1.2-flash",
         durationSec: 4,
       }),
     );
     expect(result.structuredContent?.provider).toBe("gemini");
     expect(result.content[0]?.text).toContain("C:/tmp/clip-0.mp4");
-    expect(result.structuredContent?.cost_usd).toBe(0.6); // 4 s at $0.15
+    // 20 in at $1.50, 23,168 video at $12 and 932 thinking at $9, per 1M.
+    expect(result.structuredContent?.cost_usd).toBe(0.286434);
   });
 
   it("reports when the model returns no video (e.g. safety filter)", async () => {
     spy.mockResolvedValueOnce({
-      model: "veo-3.1-fast-generate-preview",
+      model: "gemini-omni-1.2-flash",
       status: "complete",
       files: [],
     });
