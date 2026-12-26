@@ -1,4 +1,4 @@
-import { extname } from "node:path";
+import { extensionOf } from "./paths.js";
 
 export type SupportedAudioMime =
   | "audio/wav"
@@ -25,7 +25,7 @@ const EXTENSION_TO_MIME: Record<string, SupportedAudioMime> = {
 export function detectAudioMimeType(
   filePath: string,
 ): SupportedAudioMime | null {
-  const ext = extname(filePath).toLowerCase();
+  const ext = extensionOf(filePath);
   return EXTENSION_TO_MIME[ext] ?? null;
 }
 

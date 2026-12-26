@@ -1,4 +1,4 @@
-import { extname } from "node:path";
+import { extensionOf } from "./paths.js";
 
 export type SupportedImageMime =
   | "image/jpeg"
@@ -21,7 +21,7 @@ const EXTENSION_TO_MIME: Record<string, SupportedImageMime> = {
 export function detectImageMimeType(
   filePath: string,
 ): SupportedImageMime | null {
-  const ext = extname(filePath).toLowerCase();
+  const ext = extensionOf(filePath);
   return EXTENSION_TO_MIME[ext] ?? null;
 }
 

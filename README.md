@@ -6,7 +6,7 @@ Google's multimodal models (Gemini AI Studio **and** Vertex AI) as an **MCP serv
 
 ## Why
 
-Coding agents are great at text but often can't *see* a screenshot, read a design, or produce an image asset. Point them at this MCP and they can: describe/transcribe local media, OCR a screenshot, critique a design, and generate or edit images (text-to-image and image-to-image) — all through a small, typed tool surface. The same thing is available as a CLI for your own terminal.
+Coding agents are great at text but often can't *see* a screenshot, read a design, or produce an image asset. Point them at this MCP and they can: describe/transcribe media from disk, a URL or YouTube, OCR a screenshot, critique a design, and generate or edit images (text-to-image and image-to-image) — all through a small, typed tool surface. The same thing is available as a CLI for your own terminal.
 
 ## Install
 
@@ -103,6 +103,8 @@ multimodal-mcp doctor           # show configured creds + test connectivity
 multimodal-mcp models [--capability c] [--provider p] [--include-paid] [--json]
 multimodal-mcp text "explain this error" [--model m] [--backend gemini|vertex]
 multimodal-mcp analyze ./screenshot.png [--prompt "what's broken?"] [--backend …]
+multimodal-mcp analyze before.png after.png --prompt "what changed?"       # several files
+multimodal-mcp analyze "https://youtu.be/VIDEO_ID" --prompt "summarize"
 multimodal-mcp generate "a red bicycle, studio lighting" --out ./assets --aspect 16:9
 multimodal-mcp generate "make the sky purple" --ref ./photo.png            # image-to-image
 multimodal-mcp generate "logo, transparent bg" --model gemini-3-pro-image --confirm-paid
@@ -112,7 +114,7 @@ multimodal-mcp serve            # run the MCP server over stdio
 multimodal-mcp login | logout   # manage stored credentials
 ```
 
-`analyze` picks image/audio/video by file extension. `generate` saves files and prints their absolute paths. Repeat `--ref` to pass multiple reference images. `stats` summarizes local usage.
+`analyze` picks image/audio/video by the first file's extension (a YouTube link is video). `generate` saves files and prints their absolute paths. Repeat `--ref` to pass multiple reference images. `stats` summarizes local usage.
 
 ## Tools
 
@@ -120,11 +122,33 @@ multimodal-mcp login | logout   # manage stored credentials
 |---|---|
 | `list_models` | List models in the registry, filterable by `capability`, `provider`, `include_paid`. |
 | `generate_text` | Generate text from a Gemini model. Defaults to a cheap text-capable model; accepts `model`, `system`, `temperature`, `max_output_tokens`, `backend`. |
-| `analyze_audio` | Transcribe or analyze a local audio file (mp3, ogg, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline; larger ones go through the Gemini Files API, which Vertex AI doesn't have, and are deleted from it after the answer. Override the default transcription prompt as needed. |
-| `analyze_image` | Describe or analyze a local image (jpg, png, webp, gif, heic, heif). Default prompt is a thorough description; override for OCR, design critique, screenshot debugging, chart reading, etc. |
-| `analyze_video` | Describe or analyze a local video (mp4, mov, webm, mpeg, avi, wmv, flv, 3gp), with a 15-min processing-poll timeout. Default prompt is a scene-by-scene description with `[MM:SS]` timestamps + summary. |
-| `generate_image` | Generate or edit images (Nano Banana family). Text-to-image by default; pass `input_images` for image-to-image editing/composition, plus optional `aspect_ratio` / `image_size` (best on the Pro models). Cheap default `gemini-2.5-flash-image`; paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
+| `analyze_audio` | Transcribe or analyze audio (mp3, ogg, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline; larger ones go through the Gemini Files API, which Vertex AI doesn't have, and are deleted from it after the answer. Override the default transcription prompt as needed. |
+| `analyze_image` | Describe or analyze images (jpg, png, webp, gif, heic, heif). Default prompt is a thorough description; override for OCR, design critique, screenshot debugging, chart reading, etc. |
+| `analyze_video` | Describe or analyze video (mp4, mov, webm, mpeg, avi, wmv, flv, 3gp), with a 15-min processing-poll timeout. Default prompt is a scene-by-scene description with `[MM:SS]` timestamps + summary. |
+| `generate_image` | Generate or edit images (Nano Banana family). Text-to-image by default; pass `input_images` for image-to-image editing/composition, plus optional `aspect_ratio` / `image_size` (best on the Pro models). Cheap default `gemini-3.1-flash-lite-image`: it makes 1K images and, on Vertex AI, needs the `global` location. Paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
 | `get_usage_stats` | Summarize locally-logged usage — call counts, token totals, and estimated cost (paid-tier rates) grouped by model, tool, and backend. Optional `since` / `until` ISO date filters. Reads `~/.multimodal-mcp/usage.jsonl`. |
+
+### Files, URLs and YouTube
+
+`image`, `audio` and `video` take a local path, an http(s) URL or a YouTube link, or an array of them to ask one question about several:
+
+```jsonc
+analyze_image { "image": ["/abs/before.png", "https://example.com/after.png"], "prompt": "What changed?" }
+analyze_video { "video": "https://www.youtube.com/watch?v=VIDEO_ID" }
+```
+
+URLs are passed to Google, which fetches them; nothing is downloaded on your machine. The type comes from the extension in the URL's path, so pass `mime_type` for a URL without one (`mime_type` applies to every file in the call). Google's limits, as documented on 2026-12-26 (the API's own error is returned when one is hit):
+
+| | Gemini (AI Studio) | Vertex AI |
+|---|---|---|
+| http(s) URL | public or signed, up to 15 MB per file ([docs](https://ai.google.dev/gemini-api/docs/file-input-methods)) | public, up to 15 MiB per file ([docs](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/multimodal/video-understanding)) |
+| YouTube | public videos only (preview); 10 per request; free tier 8 hours a day ([docs](https://ai.google.dev/gemini-api/docs/video-understanding)) | public or your own; 1 per request |
+
+Local files share the 18 MB inline allowance; the rest go through the Files API (AI Studio only).
+
+### Cost of each call
+
+`generate_text`, `generate_image` and the analyze tools return `cost_usd` and the token counts in `structuredContent`, plus a second content block such as `cost_usd: 0.000442 (1000 input + 100 output tokens)`; the answer stays in the first block. The CLI prints the answer to stdout and the cost line to stderr. It is computed from the token counts the API returns and the price table in [`src/models/registry.ts`](./src/models/registry.ts) (paid Standard tier list prices; on the free tier you pay nothing). When a model or price isn't in the table, `cost_usd` is left out and `cost_note` says the price is unknown.
 
 Every model-invoking tool also accepts a `backend` arg (`gemini` or `vertex`), and logs one usage record per call (see [Usage analytics](#usage-analytics)). Transient Gemini overloads (`503 UNAVAILABLE` / `429`) are retried automatically with exponential backoff.
 
@@ -139,7 +163,7 @@ The same Gemini model ids work on both; choose `vertex` to bill and quota throug
 
 ## Usage analytics
 
-Every model-invoking call appends one JSON line to `~/.multimodal-mcp/usage.jsonl` — timestamp, tool, model, backend, token counts (thinking tokens count as output), and an estimated cost (at paid-tier rates; absent for models with no published price). No prompt text, file paths, or credentials are ever recorded. View it with `multimodal-mcp stats` (or the `get_usage_stats` tool):
+Every model-invoking call appends one JSON line to `~/.multimodal-mcp/usage.jsonl` — timestamp, tool, model, backend, token counts (thinking tokens count as output), and the cost at paid-tier rates (absent when the price is unknown). No prompt text, file paths, or credentials are ever recorded. View it with `multimodal-mcp stats` (or the `get_usage_stats` tool):
 
 ```bash
 multimodal-mcp stats                          # totals + per-model / per-tool / per-backend
@@ -177,7 +201,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | M1a | `analyze_audio` (inline + Files API for large files) | ✓ |
 | M1b | `analyze_image` (inline + Files API for large files) | ✓ |
 | M1c | `analyze_video` (sync, short clips, Files API for long ones) | ✓ |
-| M2 | Async job runner + long video / YouTube analysis | |
+| M2 | Async job runner + long video | |
 | M3 | `generate_image` (Nano Banana family) + paid-gating | ✓ |
 | M3+ | image-to-image / reference (`input_images`), aspect ratio & size | ✓ |
 | M3+ | budget enforcement (`DAILY_BUDGET_USD`) | ✓ |

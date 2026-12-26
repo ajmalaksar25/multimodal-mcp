@@ -58,8 +58,9 @@ Commands:
                                  List models in the registry
   text <prompt> [--model m] [--backend b]
                                  Generate text
-  analyze <file> [--prompt p] [--model m] [--backend b]
-                                 Describe/transcribe a local image, audio, or video file
+  analyze <file|url>... [--prompt p] [--model m] [--backend b]
+                                 Describe/transcribe images, audio or video: local files,
+                                 URLs or YouTube links (several files, one question)
   generate <prompt> [--out dir] [--model m] [--backend b] [--ref path]...
            [--aspect 16:9] [--size 2K] [--confirm-paid]
                                  Generate or edit an image (repeat --ref for image-to-image)
@@ -95,9 +96,15 @@ function textOf(result: CliResult): string {
   return result.content?.[0]?.text ?? "";
 }
 
-function emit(result: CliResult): void {
-  if (result.isError) fail(textOf(result));
-  console.log(textOf(result));
+// The answer goes to stdout; what the call cost goes to stderr, so piping the
+// answer still gets only the answer.
+export function emit(result: CliResult): void {
+  const [answer, cost] = result.content ?? [];
+  if (result.isError) {
+    fail([answer, cost].flatMap((c) => c?.text ?? []).join("\n"));
+  }
+  console.log(answer?.text ?? "");
+  if (cost) console.error(cost.text);
 }
 
 export function asBackend(value: string | undefined): Backend | undefined {
@@ -313,15 +320,18 @@ async function cmdText(prompt: string, values: Values): Promise<void> {
   );
 }
 
-async function cmdAnalyze(
-  file: string | undefined,
+export async function cmdAnalyze(
+  files: string[],
   values: Values,
 ): Promise<void> {
+  const [file, ...more] = files;
   if (!file) {
     fail(
-      "Usage: multimodal-mcp analyze <file> [--prompt p] [--model m] [--backend b]",
+      "Usage: multimodal-mcp analyze <file|url>... [--prompt p] [--model m] [--backend b]",
     );
   }
+  // Several files must be of one kind: the first one picks the tool.
+  const input = more.length > 0 ? files : file;
   const common = {
     prompt: values.prompt,
     model: values.model,
@@ -330,17 +340,17 @@ async function cmdAnalyze(
   let result: CliResult;
   if (detectImageMimeType(file)) {
     result = (await handleAnalyzeImage({
-      image: file,
+      image: input,
       ...common,
     })) as CliResult;
   } else if (detectAudioMimeType(file)) {
     result = (await handleAnalyzeAudio({
-      audio: file,
+      audio: input,
       ...common,
     })) as CliResult;
   } else if (detectVideoMimeType(file)) {
     result = (await handleAnalyzeVideo({
-      video: file,
+      video: input,
       ...common,
     })) as CliResult;
   } else {
@@ -364,8 +374,7 @@ async function cmdGenerate(prompt: string, values: Values): Promise<void> {
     image_size: values.size,
     confirm_paid: values["confirm-paid"] ? true : undefined,
   })) as CliResult;
-  if (result.isError) fail(textOf(result));
-  console.log(textOf(result));
+  emit(result);
 }
 
 export function fmtUsd(n: number): string {
@@ -545,7 +554,7 @@ async function main(): Promise<void> {
       await cmdText(rest.join(" ") || (values.prompt ?? ""), values);
       break;
     case "analyze":
-      await cmdAnalyze(rest[0], values);
+      await cmdAnalyze(rest, values);
       break;
     case "generate":
       await cmdGenerate(rest.join(" ") || (values.prompt ?? ""), values);

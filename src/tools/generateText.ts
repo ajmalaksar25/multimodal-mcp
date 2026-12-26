@@ -1,9 +1,7 @@
 import { z } from "zod";
-import { logUsage } from "../lib/usage.js";
-import { defaultModelFor, estimateCost } from "../models/registry.js";
+import { defaultModelFor } from "../models/registry.js";
 import {
   type Backend,
-  defaultBackend,
   generateText as providerGenerate,
 } from "../providers/gemini.js";
 import {
@@ -11,6 +9,8 @@ import {
   backendInput,
   budgetGuard,
   errorResult,
+  recordCall,
+  usageOutput,
 } from "./shared.js";
 
 export const generateTextConfig = {
@@ -31,12 +31,7 @@ export const generateTextConfig = {
   outputSchema: {
     text: z.string(),
     model: z.string(),
-    usage: z
-      .object({
-        promptTokens: z.number().optional(),
-        completionTokens: z.number().optional(),
-      })
-      .optional(),
+    ...usageOutput,
   },
   annotations: {
     title: "Generate Text",
@@ -75,32 +70,28 @@ export async function handleGenerateText(args: GenerateTextArgs) {
       maxOutputTokens: args.max_output_tokens,
       backend: args.backend,
     });
-    await logUsage({
-      ts: new Date().toISOString(),
+    const cost = await recordCall({
       tool: "generate_text",
       model: result.model,
-      backend: args.backend ?? defaultBackend(),
-      promptTokens: result.usage?.promptTokens,
-      completionTokens: result.usage?.completionTokens,
-      costUsd: estimateCost(result.model, {
-        promptTokens: result.usage?.promptTokens,
-        completionTokens: result.usage?.completionTokens,
-      }),
+      backend: args.backend,
+      usage: result.usage,
     });
 
     if (result.noTextReason) {
-      return errorResult(
+      const failed = errorResult(
         `Model ${result.model} returned no text (${result.noTextReason}).`,
       );
+      return { ...failed, content: [...failed.content, cost.block] };
     }
 
     const output = {
       text: result.text,
       model: result.model,
       usage: result.usage,
+      ...cost.fields,
     };
     return {
-      content: [{ type: "text" as const, text: result.text }],
+      content: [{ type: "text" as const, text: result.text }, cost.block],
       structuredContent: output,
     };
   } catch (error) {

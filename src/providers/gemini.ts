@@ -9,6 +9,7 @@ import {
 import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
 import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
 import { INLINE_IMAGE_THRESHOLD_BYTES } from "../lib/image.js";
+import { isUrl } from "../lib/paths.js";
 import {
   INLINE_VIDEO_THRESHOLD_BYTES,
   VIDEO_PROCESSING_TIMEOUT_MS,
@@ -68,14 +69,19 @@ export interface GenerateTextOptions {
   backend?: Backend;
 }
 
+export interface TokenUsage {
+  promptTokens?: number;
+  completionTokens?: number; // includes thoughtsTokens and imageTokens
+  thoughtsTokens?: number;
+  cachedTokens?: number; // part of promptTokens
+  imageTokens?: number; // generated image output
+}
+
 export interface GenerateResult {
   text: string;
   model: string;
   noTextReason?: string; // why `text` is empty, e.g. MAX_TOKENS or SAFETY
-  usage?: {
-    promptTokens?: number;
-    completionTokens?: number;
-  };
+  usage?: TokenUsage;
 }
 
 const RETRYABLE_CODES = new Set([429, 500, 503]);
@@ -132,8 +138,9 @@ export async function generateText(
 
 export interface AnalyzeMediaOptions {
   model: string;
-  filePath: string;
+  filePath: string; // a local path or an http(s) URL
   mimeType: string;
+  more?: Array<{ filePath: string; mimeType: string }>; // further files
   prompt: string;
   inlineThresholdBytes?: number;
   processingTimeoutMs?: number;
@@ -144,63 +151,80 @@ export interface AnalyzeMediaOptions {
 
 const DEFAULT_PROCESSING_TIMEOUT_MS = 5 * 60_000;
 
-// Uploads a file, waits until Google has processed it, runs `use`, then deletes
-// the upload: nothing refers to it afterwards, and it would otherwise stay in the
-// account (and its storage quota) for 48 hours.
-async function withUploadedFile<T>(
+// Uploads a file and waits until Google has processed it. Its name goes into
+// `uploads` for the caller to delete: nothing refers to it after the answer, and
+// it would otherwise stay in the account (and its storage quota) for 48 hours.
+async function uploadFile(
   client: GoogleGenAI,
-  opts: AnalyzeMediaOptions,
-  use: (part: Part) => Promise<T>,
-): Promise<T> {
-  const timeoutMs = opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
+  filePath: string,
+  mimeType: string,
+  timeoutMs: number,
+  uploads: string[],
+): Promise<Part> {
   // A Blob, not the path: given a path the SDK puts the file name in an HTTP
   // header, which fails for any name outside Latin-1.
   let uploaded = await client.files.upload({
-    file: await openAsBlob(opts.filePath),
-    config: { mimeType: opts.mimeType },
+    file: await openAsBlob(filePath),
+    config: { mimeType },
   });
   const name = uploaded.name;
-  try {
-    const start = Date.now();
-    while (uploaded.state === "PROCESSING") {
-      if (Date.now() - start > timeoutMs) {
-        throw new Error(
-          `Files API processing timed out after ${Math.round(timeoutMs / 1000)}s (file: ${name}).`,
-        );
-      }
-      await new Promise((r) => setTimeout(r, 2000));
-      if (!name) {
-        throw new Error("Uploaded file has no name; cannot poll for state.");
-      }
-      uploaded = await withRetry(() => client.files.get({ name }));
-    }
-    if (uploaded.state !== "ACTIVE") {
+  if (name) uploads.push(name);
+  const start = Date.now();
+  while (uploaded.state === "PROCESSING") {
+    if (Date.now() - start > timeoutMs) {
       throw new Error(
-        `Files API upload did not become ACTIVE; final state: ${uploaded.state ?? "unknown"}.`,
+        `Files API processing timed out after ${Math.round(timeoutMs / 1000)}s (file: ${name}).`,
       );
     }
-    return await use({
-      fileData: { fileUri: uploaded.uri, mimeType: opts.mimeType },
-    });
-  } finally {
-    if (name) await client.files.delete({ name }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 2000));
+    if (!name) {
+      throw new Error("Uploaded file has no name; cannot poll for state.");
+    }
+    uploaded = await withRetry(() => client.files.get({ name }));
   }
+  if (uploaded.state !== "ACTIVE") {
+    throw new Error(
+      `Files API upload did not become ACTIVE; final state: ${uploaded.state ?? "unknown"}.`,
+    );
+  }
+  return { fileData: { fileUri: uploaded.uri, mimeType } };
 }
 
 async function generateContentWithMedia(
   opts: AnalyzeMediaOptions,
 ): Promise<GenerateResult> {
   const client = getClient(opts.backend);
-  const ask = async (mediaPart: Part): Promise<GenerateResult> => {
+  const timeoutMs = opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
+  const threshold = opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES;
+  const uploads: string[] = [];
+  try {
+    const parts: Part[] = [];
+    let inlineBytes = 0; // the limit is on the request, so it is shared
+    for (const { filePath, mimeType } of [opts, ...(opts.more ?? [])]) {
+      // Google fetches URLs itself; nothing is downloaded here.
+      if (isUrl(filePath)) {
+        parts.push({ fileData: { fileUri: filePath, mimeType } });
+        continue;
+      }
+      const { size } = await stat(filePath);
+      if (inlineBytes + size > threshold) {
+        parts.push(
+          await uploadFile(client, filePath, mimeType, timeoutMs, uploads),
+        );
+        continue;
+      }
+      inlineBytes += size;
+      const bytes = await readFile(filePath);
+      parts.push({
+        inlineData: { data: bytes.toString("base64"), mimeType },
+      });
+    }
+    parts.push({ text: opts.prompt });
+
     const response = await withRetry(() =>
       client.models.generateContent({
         model: opts.model,
-        contents: [
-          {
-            role: "user",
-            parts: [mediaPart, { text: opts.prompt }],
-          },
-        ],
+        contents: [{ role: "user", parts }],
         config: {
           temperature: opts.temperature,
           maxOutputTokens: opts.maxOutputTokens,
@@ -208,16 +232,11 @@ async function generateContentWithMedia(
       }),
     );
     return shapeResult(response, opts.model);
-  };
-
-  const { size } = await stat(opts.filePath);
-  if (size > (opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES)) {
-    return withUploadedFile(client, opts, ask);
+  } finally {
+    for (const name of uploads) {
+      await client.files.delete({ name }).catch(() => {});
+    }
   }
-  const bytes = await readFile(opts.filePath);
-  return ask({
-    inlineData: { data: bytes.toString("base64"), mimeType: opts.mimeType },
-  });
 }
 
 export async function analyzeAudio(
@@ -268,10 +287,7 @@ export interface GenerateImageResult {
   model: string;
   files: Array<{ path: string; mimeType: string; bytes: number }>;
   text?: string;
-  usage?: {
-    promptTokens?: number;
-    completionTokens?: number;
-  };
+  usage?: TokenUsage;
 }
 
 export async function generateImage(
@@ -350,12 +366,23 @@ function shapeUsage(
 ): GenerateResult["usage"] {
   const u = response.usageMetadata;
   if (!u) return undefined;
-  // Thinking tokens are billed as output but counted separately by the API.
-  const completionTokens =
-    u.candidatesTokenCount == null && u.thoughtsTokenCount == null
-      ? undefined
-      : (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0);
-  return { promptTokens: u.promptTokenCount, completionTokens };
+  // Thinking tokens are billed as output but counted separately by the API,
+  // which leaves out counts that are zero.
+  let completionTokens: number | undefined;
+  if (u.candidatesTokenCount != null || u.thoughtsTokenCount != null) {
+    completionTokens =
+      (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0);
+  } else if (u.totalTokenCount != null && u.promptTokenCount != null) {
+    completionTokens = u.totalTokenCount - u.promptTokenCount;
+  }
+  return {
+    promptTokens: u.promptTokenCount,
+    completionTokens,
+    thoughtsTokens: u.thoughtsTokenCount,
+    cachedTokens: u.cachedContentTokenCount,
+    imageTokens: u.candidatesTokensDetails?.find((d) => d.modality === "IMAGE")
+      ?.tokenCount,
+  };
 }
 
 function shapeResult(

@@ -37,7 +37,7 @@ describe("generate_image tool", () => {
     expect(spy).toHaveBeenCalledWith(
       expect.objectContaining({
         prompt: "a cat in a hat",
-        model: "gemini-2.5-flash-image",
+        model: "gemini-3.1-flash-lite-image",
       }),
     );
   });
