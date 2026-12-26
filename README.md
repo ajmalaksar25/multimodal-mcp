@@ -1,6 +1,6 @@
 # multimodal-mcp
 
-Google's multimodal models (Gemini AI Studio **and** Vertex AI) as an **MCP server** and a **CLI**. Give Claude Code — or any agent that can't see images or generate them — the ability to read images, audio, and video and to create high-quality images with the Nano Banana / Gemini image models.
+Multimodal models from Google (Gemini AI Studio **and** Vertex AI) and OpenAI as an **MCP server** and a **CLI**. Give Claude Code — or any agent that can't see images or generate them — the ability to read images, audio, and video and to create images and video.
 
 > Tools: `list_models`, `generate_text`, `analyze_audio`, `analyze_image`, `analyze_video`, `generate_image`, `generate_video`, `get_usage_stats` — on Gemini, Vertex AI and OpenAI. See [Roadmap](#roadmap).
 

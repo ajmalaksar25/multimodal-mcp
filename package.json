@@ -1,7 +1,7 @@
 {
   "name": "@ajmalaksar/multimodal-mcp",
-  "version": "0.1.7",
-  "description": "MCP server and CLI exposing Google's multimodal models (Gemini AI Studio and Vertex AI) for image, video, and audio analysis plus image generation — for Claude Code and other agents.",
+  "version": "0.2.0",
+  "description": "MCP server and CLI for multimodal models from Google (Gemini AI Studio and Vertex AI) and OpenAI: image, video, and audio analysis plus image and video generation — for Claude Code and other agents.",
   "type": "module",
   "license": "MIT",
   "author": "Ajmal Aksar <ajmalaksar25@gmail.com>",
