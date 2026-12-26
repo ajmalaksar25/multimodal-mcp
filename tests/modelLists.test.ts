@@ -72,6 +72,8 @@ describe("saved model lists", () => {
   });
 
   it("asks again when the key or the wish changes", async () => {
+    // Even in the millisecond the list was read.
+    vi.spyOn(Date, "now").mockReturnValue(Date.now());
     await ids();
     offered = ["gpt-7-luna"];
     expect(await ids(true)).toEqual(offered);

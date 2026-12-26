@@ -210,7 +210,7 @@ async function modelsForProvider(
   const justFailed =
     maxAgeMs > 0 && Date.now() - (_failedAt.get(p.id) ?? 0) < RECENT_MS;
   if (!justFailed) {
-    if (!list || ageOf(list) > maxAgeMs) {
+    if (!list || ageOf(list) >= maxAgeMs) {
       list = (await askForModels(p)) ?? list;
     } else if (ageOf(list) > FRESH_MS) {
       void askForModels(p);
