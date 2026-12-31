@@ -187,7 +187,8 @@ With a free OpenRouter account and [key](https://openrouter.ai/settings/keys) yo
 
 - **Limits**, as documented on 2026-12-31: 20 requests a minute and 50 a day, or 1,000 a day once you have ever bought 10 credits ([docs](https://openrouter.ai/docs/api/reference/limits)). Popular free models are sometimes busy; try again or name another one.
 - **Privacy:** some free models are hosted by companies that may keep your prompts and files or train on them. Your [privacy settings](https://openrouter.ai/settings/privacy) decide which ones may be used, so don't send anything confidential. If they leave no host for a model, the call fails with OpenRouter's message.
-- **Files:** up to 18 MB per call. Audio must be a local file. Images and videos can also be URLs, if the model's host takes them.
+- **Files:** up to 18 MB per call. Audio must be a local file. Images and videos can also be URLs, if the model's host takes them. Gemma, the default for video, runs on Google AI Studio, where OpenRouter documents YouTube links only.
+- **Audio** depends on a single free model, which is often unavailable (about a third of its requests failed on 2026-12-30 and 31). For dependable transcripts, use `gemini` or `vertex`.
 - No free model makes images or videos, so those tools need another provider.
 
 ### Model lists
