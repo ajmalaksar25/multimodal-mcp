@@ -14,6 +14,8 @@ import {
   vi,
 } from "vitest";
 import { saveCredentials } from "../src/lib/credentials.js";
+import { openMedia } from "../src/lib/media.js";
+import { MP4 } from "./fixtures.js";
 
 // The real @google/genai client against a local stand-in for the Gemini API.
 describe("with the real SDK", () => {
@@ -68,11 +70,13 @@ describe("with the real SDK", () => {
     const { analyzeMedia } = await import("../src/providers/gemini.js");
     // macOS puts U+202F before AM/PM in the names of its own recordings.
     const filePath = join(home, "Recording at 3.04.05\u202fPM.mov");
-    writeFileSync(filePath, "video");
+    writeFileSync(filePath, MP4);
+    const mimeType = "video/quicktime";
     const result = await analyzeMedia({
       model: "m",
       filePath,
-      mimeType: "video/quicktime",
+      mimeType,
+      data: await openMedia(filePath, mimeType),
       prompt: "describe",
       inlineThresholdBytes: 0,
     });

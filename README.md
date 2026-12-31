@@ -199,9 +199,9 @@ multimodal-mcp dashboard --open                # live web UI (localhost, auto-re
 
 Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only and safe to delete at any time to reset stats. Costs are estimates only — see the per-model prices in `src/providers/google.ts` and `openai.ts` (also shown in `multimodal-mcp models`).
 
-**Budget guard:** set `DAILY_BUDGET_USD` and any model-invoking tool/CLI call is refused once today's estimated spend (UTC) reaches it. Unset by default (no limit).
+**Budget guard:** set `DAILY_BUDGET_USD` and any model-invoking tool/CLI call is refused once today's estimated spend (UTC) reaches it. Unset by default (no limit); a value that isn't a number refuses every call.
 
-- Every process that uses the same `~/.multimodal-mcp` shares one total. A call in progress counts at a high estimate until its cost is known, so near the limit a second call at the same time may be asked to wait. If the server is stopped during a call, that estimate counts until the day ends.
+- Every process that uses the same `~/.multimodal-mcp` shares one total. A call in progress counts at a high estimate until its cost is known, so near the limit a second call at the same time may be asked to wait. If the server is stopped during a call, or the call fails after the provider took it, that estimate counts until the day ends.
 - A model with no known price is refused while a budget is set.
 - The total is kept in `~/.multimodal-mcp/spend-<date>.jsonl`, which holds amounts only. It is also kept with usage logging off, and deleting `usage.jsonl` doesn't reset it.
 - A call that starts under the budget can end above it, and prices are estimates. Set a limit at the provider too.

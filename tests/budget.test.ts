@@ -13,8 +13,8 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { budgetStatus, type Reservation, reserve } from "../src/lib/budget.js";
+import { MaybeBilledError } from "../src/providers/billing.js";
 import * as gemini from "../src/providers/gemini.js";
-import { MaybeBilledError } from "../src/providers/types.js";
 import { handleGenerateImage } from "../src/tools/generateImage.js";
 import { handleGenerateText } from "../src/tools/generateText.js";
 import { handleGenerateVideo } from "../src/tools/generateVideo.js";
@@ -196,7 +196,8 @@ describe("tools under a daily budget", () => {
     const call = vi.spyOn(gemini, "generateVideo");
     const ask = () =>
       handleGenerateVideo({ prompt: "x", confirm_paid: true, duration_sec: 4 });
-    call.mockResolvedValueOnce({ model: "m", files: [] });
+    const usage = { promptTokens: 0, videoTokens: 0, videoSeconds: 0 };
+    call.mockResolvedValueOnce({ model: "m", files: [], usage });
     await ask();
     expect((await budgetStatus())?.spentToday).toBe(0);
     call.mockRejectedValueOnce(new MaybeBilledError("timed out"));
@@ -204,6 +205,38 @@ describe("tools under a daily budget", () => {
     expect((await budgetStatus())?.spentToday).toBeGreaterThan(0.1);
     expect((await ask()).content[0]?.text).toContain("Daily budget reached");
     expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts an image that could not be saved", async () => {
+    const output_dir = join(home, "gone");
+    const inlineData = { data: "aa", mimeType: "image/png" };
+    const generateContent = vi.fn(async () => {
+      await rm(output_dir, { recursive: true });
+      return { candidates: [{ content: { parts: [{ inlineData }] } }] };
+    });
+    gemini.setClient("gemini", { models: { generateContent } } as never);
+    try {
+      const ask = () => handleGenerateImage({ prompt: "x", output_dir });
+      for (let i = 0; i < 20; i++) await ask();
+      expect((await budgetStatus())?.spentToday).toBeGreaterThan(0.09);
+      expect((await ask()).content[0]?.text).toContain("Daily budget reached");
+      expect(generateContent.mock.calls.length).toBeLessThan(5);
+    } finally {
+      gemini.setClient("gemini", null);
+    }
+  });
+
+  it("refuses to run with a budget that isn't an amount", async () => {
+    const call = text();
+    for (const budget of ["-1", "$5", "5,00", "5 USD"]) {
+      vi.stubEnv("DAILY_BUDGET_USD", budget);
+      const result = await handleGenerateText({ prompt: "x" });
+      expect(result.content[0]?.text).toContain("must be a number of dollars");
+    }
+    vi.stubEnv("DAILY_BUDGET_USD", "0");
+    const result = await handleGenerateText({ prompt: "x" });
+    expect(result.content[0]?.text).toContain("Daily budget reached");
+    expect(call).not.toHaveBeenCalled();
   });
 
   it("can estimate every model that has a price", async () => {

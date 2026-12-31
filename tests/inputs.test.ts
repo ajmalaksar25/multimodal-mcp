@@ -133,15 +133,16 @@ describe("several files in one question", () => {
 
   it("uploads what no longer fits inline, then deletes every upload", async () => {
     generate.mockRejectedValue(Object.assign(new Error("no"), { status: 400 }));
+    const photo = {
+      filePath: local,
+      mimeType: "image/jpeg",
+      data: new Blob([JPEG]),
+    };
     await expect(
       gemini.analyzeMedia({
         model: "m",
-        filePath: local,
-        mimeType: "image/jpeg",
-        more: [
-          { filePath: local, mimeType: "image/jpeg" },
-          { filePath: local, mimeType: "image/jpeg" },
-        ],
+        ...photo,
+        more: [photo, photo],
         prompt: "p",
         inlineThresholdBytes: JPEG.length + 2,
       }),

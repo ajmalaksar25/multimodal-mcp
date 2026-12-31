@@ -1,5 +1,6 @@
-import { constants } from "node:fs";
-import { access, mkdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { defaultOutputDir, permittedPath } from "./access.js";
 
 export async function resolveOutputDir(
@@ -12,7 +13,10 @@ export async function resolveOutputDir(
       : await permittedPath(override);
   await mkdir(dir, { recursive: true });
   // Surface an unwritable directory now, not after the image has been paid for.
-  await access(dir, constants.W_OK);
+  // Only writing tells: Windows reports a read-only folder as writable.
+  const probe = join(dir, `.${randomUUID()}`);
+  await writeFile(probe, "", { flag: "wx" });
+  await rm(probe);
   return dir;
 }
 

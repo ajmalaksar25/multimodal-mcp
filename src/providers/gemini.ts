@@ -1,5 +1,4 @@
-import { openAsBlob } from "node:fs";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
   GenerateContentResponse,
@@ -9,18 +8,18 @@ import type {
 } from "@google/genai";
 import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
 import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
-import { isUrl } from "../lib/paths.js";
+import { toBase64 } from "../lib/media.js";
 import { pollUntil } from "../lib/poll.js";
-import {
-  type AnalyzeMediaOptions,
-  type GenerateImageOptions,
-  type GenerateImageResult,
-  type GenerateResult,
-  type GenerateTextOptions,
-  type GenerateVideoOptions,
-  type GenerateVideoResult,
-  MaybeBilledError,
-  type TokenUsage,
+import { maybeBilled, wasCutOff } from "./billing.js";
+import type {
+  AnalyzeMediaOptions,
+  GenerateImageOptions,
+  GenerateImageResult,
+  GenerateResult,
+  GenerateTextOptions,
+  GenerateVideoOptions,
+  GenerateVideoResult,
+  TokenUsage,
 } from "./types.js";
 
 // Both Google providers use the same @google/genai SDK; only client
@@ -119,13 +118,16 @@ async function withRetry<T>(fn: () => Promise<T>, retries = 3): Promise<T> {
   }
 }
 
+const paidCall = <T>(fn: () => Promise<T>): Promise<T> =>
+  maybeBilled(withRetry(fn), wasCutOff);
+
 type Backended<T> = T & { backend?: Backend };
 
 export async function generateText(
   opts: Backended<GenerateTextOptions>,
 ): Promise<GenerateResult> {
   const client = await getClient(opts.backend);
-  const response = await withRetry(() =>
+  const response = await paidCall(() =>
     client.models.generateContent({
       model: opts.model,
       contents: opts.prompt,
@@ -146,7 +148,7 @@ const DEFAULT_PROCESSING_TIMEOUT_MS = 5 * 60_000;
 // it would otherwise stay in the account (and its storage quota) for 48 hours.
 async function uploadFile(
   client: GoogleGenAI,
-  filePath: string,
+  file: Blob,
   mimeType: string,
   timeoutMs: number,
   uploads: string[],
@@ -154,7 +156,7 @@ async function uploadFile(
   // A Blob, not the path: given a path the SDK puts the file name in an HTTP
   // header, which fails for any name outside Latin-1.
   let uploaded = await client.files.upload({
-    file: await openAsBlob(filePath),
+    file,
     config: { mimeType },
   });
   const name = uploaded.name;
@@ -192,28 +194,24 @@ export async function analyzeMedia(
   try {
     const parts: Part[] = [];
     let inlineBytes = 0; // the limit is on the request, so it is shared
-    for (const { filePath, mimeType } of [opts, ...(opts.more ?? [])]) {
+    for (const { filePath, mimeType, data } of [opts, ...(opts.more ?? [])]) {
       // Google fetches URLs itself; nothing is downloaded here.
-      if (isUrl(filePath)) {
+      if (!data) {
         parts.push({ fileData: { fileUri: filePath, mimeType } });
         continue;
       }
-      const { size } = await stat(filePath);
-      if (inlineBytes + size > threshold) {
+      if (inlineBytes + data.size > threshold) {
         parts.push(
-          await uploadFile(client, filePath, mimeType, timeoutMs, uploads),
+          await uploadFile(client, data, mimeType, timeoutMs, uploads),
         );
         continue;
       }
-      inlineBytes += size;
-      const bytes = await readFile(filePath);
-      parts.push({
-        inlineData: { data: bytes.toString("base64"), mimeType },
-      });
+      inlineBytes += data.size;
+      parts.push({ inlineData: { data: await toBase64(data), mimeType } });
     }
     parts.push({ text: opts.prompt });
 
-    const response = await withRetry(() =>
+    const response = await paidCall(() =>
       client.models.generateContent({
         model: opts.model,
         contents: [{ role: "user", parts }],
@@ -258,7 +256,7 @@ export async function generateImage(
       ? { aspectRatio: opts.aspectRatio, imageSize: opts.imageSize }
       : undefined;
 
-  const response = await withRetry(() =>
+  const response = await paidCall(() =>
     client.models.generateContent({
       model: opts.model,
       contents,
@@ -282,7 +280,7 @@ export async function generateImage(
       const buf = Buffer.from(part.inlineData.data, "base64");
       const filename = opts.filenameFn(part.inlineData.mimeType, imageIndex);
       const filePath = join(opts.outputDir, filename);
-      await writeFile(filePath, buf);
+      await maybeBilled(writeFile(filePath, buf));
       files.push({
         path: filePath,
         mimeType: part.inlineData.mimeType,
@@ -327,18 +325,6 @@ function shapeUsage(response: GenerateContentResponse): TokenUsage | undefined {
 const VIDEO_GEN_TIMEOUT_MS = 10 * 60_000;
 const VIDEO_POLL_INTERVAL_MS = 10_000;
 
-// For work on a clip that Google has started on: a failure may still be billed.
-async function onceSubmitted<T>(work: Promise<T>): Promise<T> {
-  try {
-    return await work;
-  } catch (error) {
-    throw new MaybeBilledError(
-      error instanceof Error ? error.message : String(error),
-      { cause: error },
-    );
-  }
-}
-
 type VideoCall = Backended<GenerateVideoOptions> & { pollIntervalMs?: number };
 
 // Blocks the single tool call to completion (like the Files API path) and
@@ -362,8 +348,8 @@ async function omniVideo(opts: VideoCall): Promise<GenerateVideoResult> {
   const client = await getClient(opts.backend);
   const timeoutMs = opts.processingTimeoutMs ?? VIDEO_GEN_TIMEOUT_MS;
   // Not retried: a request that failed late may have made, and billed, a clip.
-  const interaction = await client.interactions
-    .create(
+  const interaction = await maybeBilled(
+    client.interactions.create(
       {
         model: opts.model,
         input: opts.inputImages?.length
@@ -386,26 +372,21 @@ async function omniVideo(opts: VideoCall): Promise<GenerateVideoResult> {
         },
       },
       { timeout: timeoutMs, maxRetries: 0 },
-    )
-    .catch((error) => {
-      // Google may finish a clip that was not waited for.
-      if (/timed out/i.test(String(error?.message))) {
-        throw new MaybeBilledError(error.message, { cause: error });
-      }
-      throw error;
-    });
+    ),
+    wasCutOff,
+  );
 
   const video = interaction.output_video;
   const files: GenerateVideoResult["files"] = [];
   if (video?.data || video?.uri) {
     const mimeType = video.mime_type ?? "video/mp4";
     const path = join(opts.outputDir, opts.filenameFn(mimeType, 0));
-    if (video.data) {
-      await writeFile(path, Buffer.from(video.data, "base64"));
-    } else {
-      await downloadWhenReady(client, video.uri ?? "", path, opts, timeoutMs);
-    }
-    const bytes = (await stat(path)).size;
+    const bytes = await saveClip(
+      path,
+      video.data
+        ? writeFile(path, Buffer.from(video.data, "base64"))
+        : downloadWhenReady(client, video.uri ?? "", path, opts, timeoutMs),
+    );
     files.push({ path, mimeType, bytes, durationSec: opts.durationSec });
   }
 
@@ -420,14 +401,18 @@ async function omniVideo(opts: VideoCall): Promise<GenerateVideoResult> {
       promptTokens: u?.total_input_tokens,
       completionTokens: output || undefined,
       thoughtsTokens: u?.total_thought_tokens,
-      videoTokens: u?.output_tokens_by_modality?.find(
-        (d) => d.modality === "video",
-      )?.tokens,
+      videoTokens:
+        u?.output_tokens_by_modality?.find((d) => d.modality === "video")
+          ?.tokens ?? (files.length === 0 ? 0 : undefined),
       videoCount: files.length,
       videoSeconds: opts.durationSec,
     },
   };
 }
+
+// Waits for a clip to be written and returns its size.
+const saveClip = (path: string, written: Promise<void>): Promise<number> =>
+  maybeBilled(written.then(async () => (await stat(path)).size));
 
 // The clip is paid for by now, so every failure says where it still is.
 async function downloadWhenReady(
@@ -454,7 +439,7 @@ async function downloadWhenReady(
     if (file.state === "FAILED") throw new Error("Google could not process it");
     await client.files.download({ file: name, downloadPath });
   } catch (error) {
-    throw new MaybeBilledError(
+    throw new Error(
       `The clip was made but not downloaded (Google keeps ${name} for 48 hours): ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
     );
@@ -469,7 +454,7 @@ async function veoVideo(opts: VideoCall): Promise<GenerateVideoResult> {
     ? { imageBytes: first.data, mimeType: first.mimeType }
     : undefined;
 
-  let operation = await withRetry(() =>
+  let operation = await paidCall(() =>
     client.models.generateVideos({
       model: opts.model,
       prompt: opts.prompt,
@@ -485,7 +470,7 @@ async function veoVideo(opts: VideoCall): Promise<GenerateVideoResult> {
     }),
   );
 
-  operation = await onceSubmitted(
+  operation = await maybeBilled(
     pollUntil(
       operation,
       (op) => client.operations.getVideosOperation({ operation: op }),
@@ -511,17 +496,14 @@ async function veoVideo(opts: VideoCall): Promise<GenerateVideoResult> {
     if (!video) continue;
     const mimeType = video.mimeType ?? "video/mp4";
     const filePath = join(opts.outputDir, opts.filenameFn(mimeType, i));
-    if (video.videoBytes) {
-      await writeFile(filePath, Buffer.from(video.videoBytes, "base64"));
-    } else if (video.uri) {
-      // The result is a short-lived download URL; the SDK adds auth.
-      await onceSubmitted(
-        client.files.download({ file: video, downloadPath: filePath }),
-      );
-    } else {
-      continue;
-    }
-    const bytes = (await stat(filePath)).size;
+    if (!video.videoBytes && !video.uri) continue;
+    const bytes = await saveClip(
+      filePath,
+      video.videoBytes
+        ? writeFile(filePath, Buffer.from(video.videoBytes, "base64"))
+        : // The result is a short-lived download URL; the SDK adds auth.
+          client.files.download({ file: video, downloadPath: filePath }),
+    );
     files.push({
       path: filePath,
       mimeType,
@@ -537,7 +519,9 @@ async function veoVideo(opts: VideoCall): Promise<GenerateVideoResult> {
     usage: {
       videoCount: files.length,
       videoSeconds:
-        opts.durationSec != null ? opts.durationSec * files.length : undefined,
+        opts.durationSec != null || files.length === 0
+          ? (opts.durationSec ?? 0) * files.length
+          : undefined,
     },
   };
 }

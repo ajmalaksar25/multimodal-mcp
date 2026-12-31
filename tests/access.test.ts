@@ -1,5 +1,12 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +21,7 @@ let inside: string;
 let outside: string;
 
 beforeEach(async () => {
-  tmp = await mkdtemp(join(tmpdir(), "mmcp-access-"));
+  tmp = await realpath(await mkdtemp(join(tmpdir(), "mmcp-access-")));
   inside = join(tmp, "allowed");
   outside = join(tmp, "allowed-not"); // shares the allowed folder's prefix
   for (const dir of [inside, outside]) {
@@ -73,6 +80,11 @@ describe("MULTIMODAL_MCP_ALLOWED_DIRS", () => {
     );
     await symlink(join(tmp, "gone"), join(inside, "dangling"), "junction");
     await expect(permittedPath(join(inside, "dangling"))).rejects.toThrow();
+    // The caller gets the target, so moving the link later changes nothing.
+    await symlink(join(inside), join(inside, "own"), "junction");
+    expect(await permittedPath(join(inside, "own", "a.png"))).toBe(
+      join(inside, "a.png"),
+    );
   });
 
   it("always allows the folders generated files are saved in", async () => {

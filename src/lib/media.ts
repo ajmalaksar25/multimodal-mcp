@@ -1,4 +1,5 @@
-import { open } from "node:fs/promises";
+import { openAsBlob } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 
 export type MediaKind = "image" | "audio" | "video";
 
@@ -29,9 +30,11 @@ function kindsOf(head: string): MediaKind[] {
   if (at(0, "OggS", "\x1a\x45\xdf\xa3", "\x30\x26\xb2\x75\x8e\x66\xcf\x11")) {
     return ["audio", "video"];
   }
-  // MOV without ftyp, FLV and MPEG.
-  if (at(4, "moov", "mdat")) return ["video"];
-  if (at(0, "\0") && at(4, "wide", "free", "skip")) return ["video"];
+  // MOV without ftyp, which starts with a size, not text. Then FLV and MPEG.
+  const isText = /^[\t\n\r -~]{4}/.test(head);
+  if (!isText && at(4, "moov", "mdat", "wide", "free", "skip")) {
+    return ["video"];
+  }
   if (at(0, "FLV\x01", "\0\0\x01\xb3", "\0\0\x01\xba")) return ["video"];
   return [];
 }
@@ -63,25 +66,31 @@ export function mediaKind(mimeType: string): MediaKind | null {
   return (kind?.toLowerCase() as MediaKind | undefined) ?? null;
 }
 
-// Refuses a file that doesn't start like the media it is said to be, so a wrong
-// path or mime type can't send some other file to a provider.
-export async function assertMediaFile(
+// Larger files stay on disk, as they are uploaded in parts.
+const IN_MEMORY_BYTES = 20 * 1024 * 1024;
+
+// Opens a file to send. Refuses one that doesn't start like the media it is said
+// to be, so a wrong path or mime type can't send some other file to a provider.
+// The file is opened only here: a Blob on disk fails once its file has changed.
+export async function openMedia(
   filePath: string,
   mimeType: string,
-): Promise<void> {
-  const file = await open(filePath, "r");
-  try {
-    const { buffer, bytesRead } = await file.read(Buffer.alloc(16), 0, 16, 0);
-    const kind = mediaKind(mimeType);
-    if (
-      !kind ||
-      !kindsOf(buffer.toString("latin1", 0, bytesRead)).includes(kind)
-    ) {
-      throw new Error(
-        `${filePath} is not ${kind ?? "media"} data in a supported format. Nothing was sent.`,
-      );
-    }
-  } finally {
-    await file.close();
+): Promise<Blob> {
+  const { size } = await stat(filePath);
+  const data =
+    size > IN_MEMORY_BYTES
+      ? await openAsBlob(filePath)
+      : new Blob([await readFile(filePath)]);
+  const head = Buffer.from(await data.slice(0, 16).arrayBuffer());
+  const kind = mediaKind(mimeType);
+  if (!kind || !kindsOf(head.toString("latin1")).includes(kind)) {
+    throw new Error(
+      `${filePath} is not ${kind ?? "media"} data in a supported format. Nothing was sent.`,
+    );
   }
+  return data;
+}
+
+export async function toBase64(data: Blob): Promise<string> {
+  return Buffer.from(await data.arrayBuffer()).toString("base64");
 }

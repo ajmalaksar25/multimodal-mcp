@@ -11,11 +11,15 @@ export interface GenerateTextOptions {
   maxOutputTokens?: number;
 }
 
-export interface AnalyzeMediaOptions {
-  model: string;
+export interface MediaInput {
   filePath: string; // a local path or an http(s) URL
   mimeType: string;
-  more?: Array<{ filePath: string; mimeType: string }>; // further files
+  data?: Blob; // what the file holds; absent for a URL
+}
+
+export interface AnalyzeMediaOptions extends MediaInput {
+  model: string;
+  more?: MediaInput[]; // further files
   prompt: string;
   inlineThresholdBytes?: number;
   processingTimeoutMs?: number;
@@ -64,9 +68,6 @@ export interface GenerateVideoOptions {
   processingTimeoutMs?: number;
   providerParams?: Record<string, unknown>;
 }
-
-// Thrown when a call fails after the provider took the job, so it may be billed.
-export class MaybeBilledError extends Error {}
 
 export interface TokenUsage {
   promptTokens?: number;

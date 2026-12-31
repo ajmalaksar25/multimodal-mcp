@@ -53,9 +53,9 @@ async function realPath(path: string): Promise<string> {
   }
 }
 
-// The absolute form of a path given to a tool. Throws when it is outside the
-// allowed folders, or on a network share that isn't one of them: only opening
-// `\\host\share` makes Windows sign in to that host.
+// The absolute form of a path given to a tool, with links followed when folders
+// are set. Throws when it is outside them, or on a network share that isn't one
+// of them: only opening `\\host\share` makes Windows sign in to that host.
 export async function permittedPath(input: string): Promise<string> {
   const path = resolvePath(input);
   const dirs = allowedDirs();
@@ -74,7 +74,7 @@ export async function permittedPath(input: string): Promise<string> {
   const saved = ["images", "videos"].map(defaultOutputDir);
   for (const dir of [...dirs, ...saved]) {
     const realDir = await realPath(dir).catch(() => null);
-    if (realDir && contains(realDir, real)) return path;
+    if (realDir && contains(realDir, real)) return real;
   }
   throw new Error(
     `Path refused: ${path} is outside the folders in MULTIMODAL_MCP_ALLOWED_DIRS.`,

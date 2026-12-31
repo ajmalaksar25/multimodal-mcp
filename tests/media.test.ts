@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { assertMediaFile, mediaKind } from "../src/lib/media.js";
+import { mediaKind, openMedia } from "../src/lib/media.js";
 import * as gemini from "../src/providers/gemini.js";
 import { handleAnalyzeImage } from "../src/tools/analyzeImage.js";
 import { handleGenerateImage } from "../src/tools/generateImage.js";
@@ -26,7 +26,7 @@ const check = async (head: string | Buffer, mimeType: string) => {
     path,
     typeof head === "string" ? Buffer.from(head, "latin1") : head,
   );
-  return assertMediaFile(path, mimeType).then(
+  return openMedia(path, mimeType).then(
     () => "ok",
     (error: Error) => error.message,
   );
@@ -69,6 +69,7 @@ describe("media content check", () => {
     ["nothing", ""],
     ["UTF-16 text", "\xff\xfe-\0-\0-\0B\0"],
     ["text that looks like a MOV", "The free world"],
+    ["text with a MOV name in it", "the moov notes: password"],
     ["a zip", "PK\x03\x04"],
     ["a PDF", "%PDF-1.7"],
     ["an SQLite database", "SQLite format 3\0"],
@@ -89,6 +90,20 @@ describe("media content check", () => {
     for (const type of ["text/plain", "image", "image/", "x-image/png", ""]) {
       expect(mediaKind(type)).toBeNull();
     }
+  });
+});
+
+describe("a file that changes after it was checked", () => {
+  it("is sent as it was checked, or not at all", async () => {
+    await writeFile(path, PNG);
+    const small = await openMedia(path, "image/png");
+    await writeFile(path, "secret");
+    expect(Buffer.from(await small.arrayBuffer())).toEqual(PNG);
+
+    await writeFile(path, Buffer.concat([PNG, Buffer.alloc(21 * 1024 * 1024)]));
+    const large = await openMedia(path, "image/png");
+    await writeFile(path, "secret");
+    await expect(large.arrayBuffer()).rejects.toThrow(/could not be read/);
   });
 });
 

@@ -24,9 +24,13 @@ it reads. Your settings and the files in its own folder are trusted.
 - **Files that are written.** Generated files get a new name in `output_dir`, and
   never replace a file. `MULTIMODAL_MCP_ALLOWED_DIRS` limits that folder too.
 - **Network shares.** On Windows a path such as `\\host\share` is refused unless
-  it is in an allowed folder.
+  it is in an allowed folder. A link on your disk that points to a share is
+  still followed.
+- **Other programs.** The folder check is not a sandbox. A program that swaps
+  folders for links while a call is checked may get past it.
 - **Spend.** `DAILY_BUDGET_USD` works on estimates at list prices, and a call that
-  starts under the budget can end above it. Set a limit at the provider as well.
+  starts under the budget can end above it. A failed call counts at its estimate
+  if the provider may have billed it. Set a limit at the provider as well.
 - **Stored keys.** Without a passphrase they are safe from leaks by commit or sync,
   not from someone who can read your home folder. See
   [Credentials](README.md#credentials).

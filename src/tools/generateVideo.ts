@@ -194,13 +194,6 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       ),
     );
 
-    if (result.files.length === 0) {
-      await reservation.settle(0);
-      return errorResult(
-        `Model ${model.id} returned no video. It may have been filtered by safety policies. ${result.text ?? ""}`.trim(),
-      );
-    }
-
     const cost = await recordCall({
       tool: "generate_video",
       providerId: provider.id,
@@ -208,6 +201,13 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       reservation,
       usage: result.usage,
     });
+
+    if (result.files.length === 0) {
+      const failed = errorResult(
+        `Model ${model.id} returned no video. It may have been filtered by safety policies. ${result.text ?? ""}`.trim(),
+      );
+      return { ...failed, content: [...failed.content, cost.block] };
+    }
 
     const summary =
       result.files.length === 1

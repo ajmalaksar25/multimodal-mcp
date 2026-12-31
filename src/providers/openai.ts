@@ -1,12 +1,13 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openaiBaseUrl, requireOpenAIKey } from "../lib/env.js";
-import { isUrl } from "../lib/paths.js";
+import { toBase64 } from "../lib/media.js";
 import {
   type Capability,
   newestOf,
   type ProviderModel,
 } from "../models/model.js";
+import { maybeBilled, wasCutOff } from "./billing.js";
 import type {
   AnalyzeMediaOptions,
   GenerateImageOptions,
@@ -169,19 +170,22 @@ export class OpenAIProvider implements Provider {
   private async json<T>(path: string, init: RequestInit): Promise<T> {
     const res = await this.fetchWithRetry(path, init);
     if (!res.ok) {
-      throw new Error(
-        `OpenAI ${path} failed (${res.status}): ${(await res.text()).slice(0, 500)}`,
+      const reason = (await res.text()).slice(0, 500);
+      throw Object.assign(
+        new Error(`OpenAI ${path} failed (${res.status}): ${reason}`),
+        { status: res.status },
       );
     }
     return res.json() as Promise<T>;
   }
 
   private postJson<T>(path: string, body: unknown): Promise<T> {
-    return this.json<T>(path, {
+    const request = this.json<T>(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+    return maybeBilled(request, wasCutOff);
   }
 
   async discoverModels(): Promise<ListedModel[]> {
@@ -228,11 +232,11 @@ export class OpenAIProvider implements Provider {
     // Only image understanding (vision) is exposed for OpenAI; audio/video
     // aren't advertised as capabilities, so they never route here.
     const images: object[] = [];
-    for (const { filePath, mimeType } of [opts, ...(opts.more ?? [])]) {
+    for (const { filePath, mimeType, data } of [opts, ...(opts.more ?? [])]) {
       // OpenAI fetches URLs itself; nothing is downloaded here.
-      const url = isUrl(filePath)
-        ? filePath
-        : `data:${mimeType};base64,${(await readFile(filePath)).toString("base64")}`;
+      const url = data
+        ? `data:${mimeType};base64,${await toBase64(data)}`
+        : filePath;
       images.push({ type: "image_url", image_url: { url } });
     }
     const json = await this.postJson<ChatResponse>("/chat/completions", {
@@ -264,7 +268,7 @@ export class OpenAIProvider implements Provider {
             background: opts.background,
             output_format: opts.outputFormat,
           });
-    return this.writeImages(json, opts);
+    return maybeBilled(this.writeImages(json, opts));
   }
 
   private editImage(opts: GenerateImageOptions): Promise<ImageResponse> {
@@ -292,10 +296,11 @@ export class OpenAIProvider implements Provider {
         `mask.${extFor(opts.mask.mimeType)}`,
       );
     }
-    return this.json<ImageResponse>("/images/edits", {
+    const request = this.json<ImageResponse>("/images/edits", {
       method: "POST",
       body: form,
     });
+    return maybeBilled(request, wasCutOff);
   }
 
   private async writeImages(

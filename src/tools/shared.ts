@@ -1,10 +1,9 @@
-import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { permittedFile } from "../lib/access.js";
 import { type Reservation, reserve } from "../lib/budget.js";
 import { vertexLocation } from "../lib/env.js";
 import { detectImageMimeType } from "../lib/image.js";
-import { assertMediaFile, mediaKind } from "../lib/media.js";
+import { mediaKind, openMedia, toBase64 } from "../lib/media.js";
 import { isUrl } from "../lib/paths.js";
 import { logUsage } from "../lib/usage.js";
 import {
@@ -17,7 +16,8 @@ import {
   selectModel,
   type UsageCounts,
 } from "../models/registry.js";
-import { MaybeBilledError, type TokenUsage } from "../providers/types.js";
+import { MaybeBilledError } from "../providers/billing.js";
+import type { MediaInput, TokenUsage } from "../providers/types.js";
 
 export function errorResult(message: string) {
   return {
@@ -257,9 +257,8 @@ export async function loadInlineImages(
         `Unsupported reference image type: ${filePath}. Supported: jpg, png, webp, gif, heic, heif.`,
       );
     }
-    await assertMediaFile(filePath, mimeType);
-    const bytes = await readFile(filePath);
-    images.push({ data: bytes.toString("base64"), mimeType });
+    const data = await toBase64(await openMedia(filePath, mimeType));
+    images.push({ data, mimeType });
   }
   return images;
 }
@@ -299,7 +298,7 @@ export async function runMediaAnalysis(
         `Invalid mime_type: ${args.mime_type}. Use an image, audio or video type, e.g. for ${spec.supportedHint}.`,
       );
     }
-    const media: Array<{ filePath: string; mimeType: string }> = [];
+    const media: MediaInput[] = [];
     for (const input of inputs) {
       const url = isUrl(input);
       const filePath = url
@@ -311,8 +310,8 @@ export async function runMediaAnalysis(
           `Could not detect ${spec.mediaNoun} mime type from extension${inputs.length > 1 || url ? ` of ${filePath}` : ""}. Supported: ${spec.supportedHint}. Pass mime_type explicitly to override.`,
         );
       }
-      if (!url) await assertMediaFile(filePath, mimeType);
-      media.push({ filePath, mimeType });
+      const data = url ? undefined : await openMedia(filePath, mimeType);
+      media.push({ filePath, mimeType, data });
     }
     const [first, ...more] = media;
     if (!first) return errorResult(`No ${spec.mediaNoun} given.`);

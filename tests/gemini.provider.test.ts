@@ -2,8 +2,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MaybeBilledError } from "../src/providers/billing.js";
 import * as gemini from "../src/providers/gemini.js";
-import { MaybeBilledError } from "../src/providers/types.js";
 
 // A minimal fake of the @google/genai client surface the provider uses.
 function fakeClient(overrides: Record<string, unknown> = {}) {
@@ -73,13 +73,11 @@ describe("gemini provider", () => {
     const client = fakeClient();
     gemini.setClient("gemini", client);
 
-    const filePath = join(tmp, "small.png");
-    await writeFile(filePath, Buffer.from("tiny-bytes"));
-
     await gemini.analyzeMedia({
       model: "gemini-2.5-flash",
-      filePath,
+      filePath: "small.png",
       mimeType: "image/png",
+      data: new Blob(["tiny-bytes"]),
       prompt: "describe",
     });
 
@@ -105,13 +103,11 @@ describe("gemini provider", () => {
     const client = fakeClient({ files: { upload, get } });
     gemini.setClient("gemini", client);
 
-    const filePath = join(tmp, "big.mp4");
-    await writeFile(filePath, Buffer.from("data"));
-
     await gemini.analyzeMedia({
       model: "gemini-2.5-flash",
-      filePath,
+      filePath: "a.mp4",
       mimeType: "video/mp4",
+      data: new Blob(["data"]),
       prompt: "describe",
       inlineThresholdBytes: 0, // force the Files API path
     });
@@ -130,14 +126,12 @@ describe("gemini provider", () => {
     const client = fakeClient({ files: { upload, get: vi.fn() } });
     gemini.setClient("gemini", client);
 
-    const filePath = join(tmp, "bad.mp4");
-    await writeFile(filePath, Buffer.from("data"));
-
     await expect(
       gemini.analyzeMedia({
         model: "gemini-2.5-flash",
-        filePath,
+        filePath: "a.mp4",
         mimeType: "video/mp4",
+        data: new Blob(["data"]),
         prompt: "describe",
         inlineThresholdBytes: 0,
       }),
@@ -479,6 +473,18 @@ describe("gemini provider", () => {
       expect(await failWith("bad prompt")).not.toBeInstanceOf(MaybeBilledError);
     });
 
+    it("counts what an answer without a clip used", async () => {
+      const create = vi.fn().mockResolvedValue({
+        output_text: "no",
+        usage: { total_input_tokens: 5, total_output_tokens: 30_000 },
+      });
+      gemini.setClient("gemini", fakeClient({ interactions: { create } }));
+      expect((await ask()).usage).toMatchObject({
+        completionTokens: 30_000,
+        videoTokens: 0,
+      });
+    });
+
     it("refuses what the model can't do before paying for it", async () => {
       const create = vi.fn();
       gemini.setClient("gemini", fakeClient({ interactions: { create } }));
@@ -495,13 +501,12 @@ describe("gemini provider", () => {
       .mockResolvedValue({ name: "files/abc", uri: "u", state: "FAILED" });
     const client = fakeClient({ files: { upload } });
     gemini.setClient("gemini", client);
-    const filePath = join(tmp, "bad.mp4");
-    await writeFile(filePath, "data");
     await expect(
       gemini.analyzeMedia({
         model: "m",
-        filePath,
+        filePath: "a.mp4",
         mimeType: "video/mp4",
+        data: new Blob(["data"]),
         prompt: "describe",
         inlineThresholdBytes: 0,
       }),
@@ -517,12 +522,11 @@ describe("gemini provider", () => {
       .mockResolvedValue({ ...file, state: "ACTIVE" });
     const upload = vi.fn().mockResolvedValue({ ...file, state: "PROCESSING" });
     gemini.setClient("gemini", fakeClient({ files: { upload, get } }));
-    const filePath = join(tmp, "big.mp4");
-    await writeFile(filePath, "data");
     const result = await gemini.analyzeMedia({
       model: "m",
-      filePath,
+      filePath: "a.mp4",
       mimeType: "video/mp4",
+      data: new Blob(["data"]),
       prompt: "describe",
       inlineThresholdBytes: 0,
     });

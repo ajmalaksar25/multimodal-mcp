@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -110,38 +110,32 @@ describe("OpenAIProvider", () => {
   });
 
   it("analyzes several images in one request, handing URLs over as they are", async () => {
-    const tmp = await mkdtemp(join(tmpdir(), "mmcp-oai-"));
-    try {
-      const local = join(tmp, "a.png");
-      await writeFile(local, "12345");
-      const fetchMock = vi.fn(async () =>
-        okJson({ choices: [{ message: { content: "seen" } }] }),
-      );
-      vi.stubGlobal("fetch", fetchMock);
-      const url = "https://example.com/b.png";
-      await provider.analyzeMedia({
-        model: "gpt-4o-mini",
-        filePath: local,
-        mimeType: "image/png",
-        more: [{ filePath: url, mimeType: "image/png" }],
-        prompt: "compare",
-      });
-      expect(fetchMock).toHaveBeenCalledOnce();
-      const [, init] = fetchMock.mock.calls[0] as unknown as [
-        string,
-        RequestInit,
-      ];
-      expect(JSON.parse(init.body as string).messages[0].content).toEqual([
-        { type: "text", text: "compare" },
-        {
-          type: "image_url",
-          image_url: { url: "data:image/png;base64,MTIzNDU=" },
-        },
-        { type: "image_url", image_url: { url } },
-      ]);
-    } finally {
-      await rm(tmp, { recursive: true, force: true });
-    }
+    const fetchMock = vi.fn(async () =>
+      okJson({ choices: [{ message: { content: "seen" } }] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const url = "https://example.com/b.png";
+    await provider.analyzeMedia({
+      model: "gpt-4o-mini",
+      filePath: "a.png",
+      mimeType: "image/png",
+      data: new Blob(["12345"]),
+      more: [{ filePath: url, mimeType: "image/png" }],
+      prompt: "compare",
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [, init] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(JSON.parse(init.body as string).messages[0].content).toEqual([
+      { type: "text", text: "compare" },
+      {
+        type: "image_url",
+        image_url: { url: "data:image/png;base64,MTIzNDU=" },
+      },
+      { type: "image_url", image_url: { url } },
+    ]);
   });
 
   it("says why there is no text", async () => {
