@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as gemini from "../src/providers/gemini.js";
 import { handleAnalyzeVideo } from "../src/tools/analyzeVideo.js";
+import { MP4, WEBM } from "./fixtures.js";
 
 describe("analyze_video tool", () => {
   let spy: ReturnType<typeof vi.spyOn>;
@@ -17,7 +18,7 @@ describe("analyze_video tool", () => {
       usage: { promptTokens: 5000, completionTokens: 200 },
     });
     tempPath = join(tmpdir(), `mmcp-vid-${Date.now()}.mp4`);
-    writeFileSync(tempPath, Buffer.from("fake video"));
+    writeFileSync(tempPath, MP4);
     cleanup.push(tempPath);
   });
 
@@ -79,7 +80,7 @@ describe("analyze_video tool", () => {
 
   it("respects mime_type override on unknown extension", async () => {
     const noExtPath = join(tmpdir(), `mmcp-vid-override-${Date.now()}.bin`);
-    writeFileSync(noExtPath, Buffer.from("data"));
+    writeFileSync(noExtPath, WEBM);
     cleanup.push(noExtPath);
     await handleAnalyzeVideo({ video: noExtPath, mime_type: "video/webm" });
     expect(spy).toHaveBeenCalledWith(

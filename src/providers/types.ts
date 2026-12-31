@@ -65,6 +65,9 @@ export interface GenerateVideoOptions {
   providerParams?: Record<string, unknown>;
 }
 
+// Thrown when a call fails after the provider took the job, so it may be billed.
+export class MaybeBilledError extends Error {}
+
 export interface TokenUsage {
   promptTokens?: number;
   completionTokens?: number; // includes thoughtsTokens and imageTokens

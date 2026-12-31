@@ -1,4 +1,5 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { get } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +46,32 @@ describe("dashboard server", () => {
       expect(html).toContain("multimodal-mcp");
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("answers only to its own names, so another site's page can't read it", async () => {
+    const server = await startDashboard({ port: 0 });
+    const { port } = server.address() as AddressInfo;
+    const statusFor = (host: string, path: string) =>
+      new Promise((resolve) => {
+        get({ port, host: "127.0.0.1", path, headers: { host } }, (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        });
+      });
+    try {
+      for (const path of ["/", "/api/stats"]) {
+        expect(await statusFor(`127.0.0.1:${port}`, path)).toBe(200);
+        expect(await statusFor(`localhost:${port}`, path)).toBe(200);
+        expect(await statusFor("LOCALHOST", path)).toBe(200);
+        expect(await statusFor("example.com", path)).toBe(403);
+        expect(await statusFor(`localhost.example.com:${port}`, path)).toBe(
+          403,
+        );
+        expect(await statusFor("127.0.0.1.example.com", path)).toBe(403);
+      }
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
     }
   });
 

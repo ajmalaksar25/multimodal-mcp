@@ -3,6 +3,7 @@ import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import { detectAudioMimeType } from "./lib/audio.js";
+import { budgetStatus } from "./lib/budget.js";
 import {
   type Credentials,
   clearCredentials,
@@ -18,7 +19,6 @@ import { openBrowser } from "./lib/open.js";
 import { isEntryPoint } from "./lib/paths.js";
 import {
   aggregate,
-  checkDailyBudget,
   type GroupStat,
   loggingDisabled,
   readUsage,
@@ -76,6 +76,7 @@ Providers: gemini (GEMINI_API_KEY), vertex (GCP_PROJECT_ID + ADC), openai (OPENA
 Pass --provider <id> (or a provider-qualified model, e.g. openai:<model id>) to route.
 Set MULTIMODAL_GOOGLE_BACKEND (gemini|vertex) or MULTIMODAL_DEFAULT_PROVIDER to change the default.
 Usage is logged locally to ~/.multimodal-mcp/usage.jsonl (set MULTIMODAL_MCP_NO_USAGE_LOG=1 to disable).
+Set MULTIMODAL_MCP_ALLOWED_DIRS to limit the folders files are read from and written to.
 Set DAILY_BUDGET_USD to refuse model calls once today's estimated spend reaches it.
 `;
 
@@ -452,7 +453,7 @@ export async function cmdStats(values: Values): Promise<void> {
   if (summary.callsWithoutCost > 0) {
     console.log(`(${summary.callsWithoutCost} call(s) have no price data)`);
   }
-  const status = await checkDailyBudget();
+  const status = await budgetStatus();
   if (status) {
     console.log(
       `Daily budget: ${fmtUsd(status.budget)} — ~${fmtUsd(status.spentToday)} spent today (UTC)`,

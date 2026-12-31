@@ -11,15 +11,16 @@ import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
 import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
 import { isUrl } from "../lib/paths.js";
 import { pollUntil } from "../lib/poll.js";
-import type {
-  AnalyzeMediaOptions,
-  GenerateImageOptions,
-  GenerateImageResult,
-  GenerateResult,
-  GenerateTextOptions,
-  GenerateVideoOptions,
-  GenerateVideoResult,
-  TokenUsage,
+import {
+  type AnalyzeMediaOptions,
+  type GenerateImageOptions,
+  type GenerateImageResult,
+  type GenerateResult,
+  type GenerateTextOptions,
+  type GenerateVideoOptions,
+  type GenerateVideoResult,
+  MaybeBilledError,
+  type TokenUsage,
 } from "./types.js";
 
 // Both Google providers use the same @google/genai SDK; only client
@@ -326,6 +327,18 @@ function shapeUsage(response: GenerateContentResponse): TokenUsage | undefined {
 const VIDEO_GEN_TIMEOUT_MS = 10 * 60_000;
 const VIDEO_POLL_INTERVAL_MS = 10_000;
 
+// For work on a clip that Google has started on: a failure may still be billed.
+async function onceSubmitted<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (error) {
+    throw new MaybeBilledError(
+      error instanceof Error ? error.message : String(error),
+      { cause: error },
+    );
+  }
+}
+
 type VideoCall = Backended<GenerateVideoOptions> & { pollIntervalMs?: number };
 
 // Blocks the single tool call to completion (like the Files API path) and
@@ -349,29 +362,38 @@ async function omniVideo(opts: VideoCall): Promise<GenerateVideoResult> {
   const client = await getClient(opts.backend);
   const timeoutMs = opts.processingTimeoutMs ?? VIDEO_GEN_TIMEOUT_MS;
   // Not retried: a request that failed late may have made, and billed, a clip.
-  const interaction = await client.interactions.create(
-    {
-      model: opts.model,
-      input: opts.inputImages?.length
-        ? [
-            ...opts.inputImages.map((img) => ({
-              type: "image" as const,
-              data: img.data,
-              mime_type: img.mimeType,
-            })),
-            { type: "text" as const, text: opts.prompt },
-          ]
-        : opts.prompt,
-      response_format: {
-        type: "video",
-        delivery: "uri",
-        aspect_ratio: opts.aspectRatio,
-        resolution: opts.resolution?.toLowerCase(),
-        duration: opts.durationSec != null ? `${opts.durationSec}s` : undefined,
+  const interaction = await client.interactions
+    .create(
+      {
+        model: opts.model,
+        input: opts.inputImages?.length
+          ? [
+              ...opts.inputImages.map((img) => ({
+                type: "image" as const,
+                data: img.data,
+                mime_type: img.mimeType,
+              })),
+              { type: "text" as const, text: opts.prompt },
+            ]
+          : opts.prompt,
+        response_format: {
+          type: "video",
+          delivery: "uri",
+          aspect_ratio: opts.aspectRatio,
+          resolution: opts.resolution?.toLowerCase(),
+          duration:
+            opts.durationSec != null ? `${opts.durationSec}s` : undefined,
+        },
       },
-    },
-    { timeout: timeoutMs, maxRetries: 0 },
-  );
+      { timeout: timeoutMs, maxRetries: 0 },
+    )
+    .catch((error) => {
+      // Google may finish a clip that was not waited for.
+      if (/timed out/i.test(String(error?.message))) {
+        throw new MaybeBilledError(error.message, { cause: error });
+      }
+      throw error;
+    });
 
   const video = interaction.output_video;
   const files: GenerateVideoResult["files"] = [];
@@ -432,7 +454,7 @@ async function downloadWhenReady(
     if (file.state === "FAILED") throw new Error("Google could not process it");
     await client.files.download({ file: name, downloadPath });
   } catch (error) {
-    throw new Error(
+    throw new MaybeBilledError(
       `The clip was made but not downloaded (Google keeps ${name} for 48 hours): ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
     );
@@ -463,15 +485,17 @@ async function veoVideo(opts: VideoCall): Promise<GenerateVideoResult> {
     }),
   );
 
-  operation = await pollUntil(
-    operation,
-    (op) => client.operations.getVideosOperation({ operation: op }),
-    (op) => op.done === true,
-    {
-      intervalMs: opts.pollIntervalMs ?? VIDEO_POLL_INTERVAL_MS,
-      timeoutMs: opts.processingTimeoutMs ?? VIDEO_GEN_TIMEOUT_MS,
-      label: `Video generation (${opts.model})`,
-    },
+  operation = await onceSubmitted(
+    pollUntil(
+      operation,
+      (op) => client.operations.getVideosOperation({ operation: op }),
+      (op) => op.done === true,
+      {
+        intervalMs: opts.pollIntervalMs ?? VIDEO_POLL_INTERVAL_MS,
+        timeoutMs: opts.processingTimeoutMs ?? VIDEO_GEN_TIMEOUT_MS,
+        label: `Video generation (${opts.model})`,
+      },
+    ),
   );
 
   if (operation.error) {
@@ -491,7 +515,9 @@ async function veoVideo(opts: VideoCall): Promise<GenerateVideoResult> {
       await writeFile(filePath, Buffer.from(video.videoBytes, "base64"));
     } else if (video.uri) {
       // The result is a short-lived download URL; the SDK adds auth.
-      await client.files.download({ file: video, downloadPath: filePath });
+      await onceSubmitted(
+        client.files.download({ file: video, downloadPath: filePath }),
+      );
     } else {
       continue;
     }

@@ -60,7 +60,21 @@ On Windows the `600` file mode is only weakly enforced, so prefer passphrase mod
 cp .env.example .env.local   # then fill in GEMINI_API_KEY (gemini) or GCP_PROJECT_ID (vertex)
 ```
 
-> **Trust boundary:** the analyze tools read, and `generate_image` writes to, any path the server's OS user can access — `output_dir` and `input_images` are **not** sandboxed. Run the server as a user with appropriately scoped permissions and treat tool arguments from untrusted callers accordingly.
+### Which files the tools can reach
+
+An agent can be talked into a tool call by what it reads, so the server checks the paths it is given:
+
+- The analyze tools and `input_images` send a local file only if it is a regular file whose first bytes are those of a supported image, audio or video format. `mime_type` can't turn another file into one of these.
+- On Windows, network paths (`\\host\share`) are refused.
+- Otherwise any path your user can access is allowed. To limit that, list folders in `MULTIMODAL_MCP_ALLOWED_DIRS`, separated by `;` on Windows and `:` elsewhere:
+
+  ```bash
+  export MULTIMODAL_MCP_ALLOWED_DIRS="$HOME/Pictures:$HOME/projects"
+  ```
+
+  Local inputs, `input_images` and `output_dir` must then be in one of them, with links followed. The default folders for generated images and videos always work. A network share on this list is allowed.
+
+[SECURITY.md](./SECURITY.md) says what this does and doesn't protect, and how to report a problem.
 
 ## Use from an MCP client
 
@@ -139,7 +153,7 @@ analyze_image { "image": ["/abs/before.png", "https://example.com/after.png"], "
 analyze_video { "video": "https://www.youtube.com/watch?v=VIDEO_ID" }
 ```
 
-URLs are passed to the provider, which fetches them; nothing is downloaded on your machine. The type comes from the extension in the URL's path, so pass `mime_type` for a URL without one (`mime_type` applies to every file in the call). Google's limits, as documented on 2026-12-26 (the API's own error is returned when one is hit):
+URLs are passed to the provider, which fetches them; nothing is downloaded on your machine. The type comes from the extension in the URL's path, so pass `mime_type` for a URL without one. It must be an image, audio or video type, and applies to every file in the call. Google's limits, as documented on 2026-12-26 (the API's own error is returned when one is hit):
 
 | | Gemini (AI Studio) | Vertex AI |
 |---|---|---|
@@ -181,11 +195,16 @@ multimodal-mcp stats --since 2026-06-01 --json
 multimodal-mcp dashboard --open                # live web UI (localhost, auto-refreshes)
 ```
 
-`dashboard` serves a single self-contained page (no framework/build/CDN — just `node:http`) on `127.0.0.1` that visualizes the same data over time; it stays up until Ctrl+C.
+`dashboard` serves a single self-contained page (no framework/build/CDN — just `node:http`) on `127.0.0.1` that visualizes the same data over time; it stays up until Ctrl+C. It answers only when opened as `127.0.0.1` or `localhost`.
 
 Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only and safe to delete at any time to reset stats. Costs are estimates only — see the per-model prices in `src/providers/google.ts` and `openai.ts` (also shown in `multimodal-mcp models`).
 
-**Budget guard:** set `DAILY_BUDGET_USD` and any model-invoking tool/CLI call is refused once today's estimated spend (UTC) reaches it — a lightweight cap built on the same cost estimates. Unset by default (no limit).
+**Budget guard:** set `DAILY_BUDGET_USD` and any model-invoking tool/CLI call is refused once today's estimated spend (UTC) reaches it. Unset by default (no limit).
+
+- Every process that uses the same `~/.multimodal-mcp` shares one total. A call in progress counts at a high estimate until its cost is known, so near the limit a second call at the same time may be asked to wait.
+- A model with no known price is refused while a budget is set.
+- The total is kept in `~/.multimodal-mcp/spend-<date>.jsonl`, which holds amounts only. It is also kept with usage logging off, and deleting `usage.jsonl` doesn't reset it.
+- A call that starts under the budget can end above it, and prices are estimates. Set a limit at the provider too.
 
 ## Environment
 
@@ -202,8 +221,9 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | `MULTIMODAL_MCP_PASSPHRASE` | both | Passphrase to encrypt/decrypt the stored credentials (optional) |
 | `MULTIMODAL_MCP_HOME` | both | Config dir for credentials, model lists and usage log (default `~/.multimodal-mcp`) |
 | `MULTIMODAL_MCP_OUTPUT_DIR` | — | Root for generated images (default `~/.multimodal-mcp`) |
+| `MULTIMODAL_MCP_ALLOWED_DIRS` | — | Folders the tools may read from and write to (default: any local path). See [Which files the tools can reach](#which-files-the-tools-can-reach) |
 | `MULTIMODAL_MCP_NO_USAGE_LOG` | — | Set to `1` to disable local usage logging |
-| `DAILY_BUDGET_USD` | — | Refuse model calls once today's estimated spend (UTC) reaches this |
+| `DAILY_BUDGET_USD` | — | Refuse model calls once today's estimated spend (UTC) reaches this, and models with no known price |
 
 ## Roadmap
 

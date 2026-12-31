@@ -1,10 +1,12 @@
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
+import { permittedFile } from "../lib/access.js";
+import { type Reservation, reserve } from "../lib/budget.js";
 import { vertexLocation } from "../lib/env.js";
 import { detectImageMimeType } from "../lib/image.js";
-import { isUrl, resolvePath } from "../lib/paths.js";
-import { checkDailyBudget, logUsage } from "../lib/usage.js";
+import { assertMediaFile, mediaKind } from "../lib/media.js";
+import { isUrl } from "../lib/paths.js";
+import { logUsage } from "../lib/usage.js";
 import {
   type Capability,
   callModel,
@@ -13,8 +15,9 @@ import {
   qualifiedId,
   type Selection,
   selectModel,
+  type UsageCounts,
 } from "../models/registry.js";
-import type { TokenUsage } from "../providers/types.js";
+import { MaybeBilledError, type TokenUsage } from "../providers/types.js";
 
 export function errorResult(message: string) {
   return {
@@ -55,16 +58,63 @@ export function assertCapability(
   );
 }
 
-// Refuse a model-invoking call once today's estimated spend hits DAILY_BUDGET_USD.
-// Returns an errorResult to return early, or null to proceed.
-export async function budgetGuard() {
-  const status = await checkDailyBudget();
-  if (status?.exceeded) {
-    return errorResult(
-      `Daily budget reached: ~$${status.spentToday.toFixed(4)} spent today (UTC) ≥ $${status.budget} (DAILY_BUDGET_USD). Raise it or wait until tomorrow.`,
-    );
+// High guesses for what a call will use, for the counts not known before it.
+export const PLANNED = {
+  outputTokens: 65_536, // the most Gemini models return, thinking included
+  imageTokens: 10_000, // per image, read or made
+  mediaTokens: 1_000_000, // audio and video of unknown length
+  videoSeconds: 15,
+  videoTokensPerSecond: 6_000, // Gemini Omni at 720p
+};
+
+export const textTokens = (...texts: Array<string | undefined>): number =>
+  Buffer.byteLength(texts.join("")); // a token is at least one byte
+
+// Sets the expected cost of a call aside in the daily budget. Returns the
+// reservation, or an errorResult to return early when the budget is used up or
+// the model has no known price.
+export async function reserveBudget(
+  { provider, model }: Selection,
+  planned: UsageCounts,
+): Promise<Reservation | { error: ReturnType<typeof errorResult> }> {
+  const estimate = costOfCall(provider.id, model, {
+    ...planned,
+    promptTokens: Math.min(
+      planned.promptTokens ?? 0,
+      model.contextWindow ?? Number.POSITIVE_INFINITY,
+      model.price?.upToInputTokens ?? Number.POSITIVE_INFINITY,
+    ),
+  });
+  const reserved = await reserve(estimate, qualifiedId(model));
+  return "refused" in reserved
+    ? { error: errorResult(reserved.refused) }
+    : reserved;
+}
+
+// Runs a reserved call. A failed one costs nothing, unless the provider had
+// already taken the job.
+export async function runReserved<T>(
+  reservation: Reservation,
+  call: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    await reservation.settle(error instanceof MaybeBilledError ? undefined : 0);
+    throw error;
   }
-  return null;
+}
+
+function costOfCall(
+  providerId: string,
+  model: ProviderModel,
+  usage: UsageCounts,
+): number | undefined {
+  return estimateCost(
+    model,
+    usage,
+    providerId === "vertex" ? vertexLocation() : undefined,
+  );
 }
 
 // Tool input for choosing a provider. Free-form (providers are pluggable); an
@@ -128,22 +178,24 @@ export const videoUsageOutput = {
     .optional(),
 };
 
-// Logs a call and returns what it cost: `fields` for structuredContent, and
+// Settles and logs a call, and returns what it cost: `fields` for structuredContent, and
 // `block`, a second content block so the answer in the first stays as it was.
 export async function recordCall(call: {
   tool: string;
   providerId: string;
   model: ProviderModel;
+  reservation: Reservation;
   usage?: TokenUsage & { videoSeconds?: number; videoCount?: number };
   imageCount?: number;
   imageSize?: string;
 }) {
   const { tool, providerId, model, usage, imageCount, imageSize } = call;
-  const costUsd = estimateCost(
-    model,
-    { ...usage, imageCount, imageSize },
-    providerId === "vertex" ? vertexLocation() : undefined,
-  );
+  const costUsd = costOfCall(providerId, model, {
+    ...usage,
+    imageCount,
+    imageSize,
+  });
+  await call.reservation.settle(costUsd);
   await logUsage({
     ts: new Date().toISOString(),
     tool,
@@ -198,16 +250,14 @@ export async function loadInlineImages(
 ): Promise<Array<{ data: string; mimeType: string }>> {
   const images: Array<{ data: string; mimeType: string }> = [];
   for (const p of paths) {
-    const filePath = resolvePath(p);
-    if (!existsSync(filePath)) {
-      throw new Error(`Reference image not found: ${filePath}`);
-    }
+    const filePath = await permittedFile(p, "Reference image");
     const mimeType = detectImageMimeType(filePath);
     if (!mimeType) {
       throw new Error(
         `Unsupported reference image type: ${filePath}. Supported: jpg, png, webp, gif, heic, heif.`,
       );
     }
+    await assertMediaFile(filePath, mimeType);
     const bytes = await readFile(filePath);
     images.push({ data: bytes.toString("base64"), mimeType });
   }
@@ -244,21 +294,24 @@ export async function runMediaAnalysis(
 ) {
   let servedBy = "";
   try {
+    if (args.mime_type && !mediaKind(args.mime_type)) {
+      return errorResult(
+        `Invalid mime_type: ${args.mime_type}. Use an image, audio or video type, e.g. for ${spec.supportedHint}.`,
+      );
+    }
     const media: Array<{ filePath: string; mimeType: string }> = [];
     for (const input of inputs) {
       const url = isUrl(input);
-      const filePath = url ? input : resolvePath(input);
-      if (!url && !existsSync(filePath)) {
-        return errorResult(
-          `${cap(spec.mediaNoun)} file not found: ${filePath}`,
-        );
-      }
+      const filePath = url
+        ? input
+        : await permittedFile(input, `${cap(spec.mediaNoun)} file`);
       const mimeType = args.mime_type ?? spec.detectMime(filePath);
       if (!mimeType) {
         return errorResult(
           `Could not detect ${spec.mediaNoun} mime type from extension${inputs.length > 1 || url ? ` of ${filePath}` : ""}. Supported: ${spec.supportedHint}. Pass mime_type explicitly to override.`,
         );
       }
+      if (!url) await assertMediaFile(filePath, mimeType);
       media.push({ filePath, mimeType });
     }
     const [first, ...more] = media;
@@ -269,26 +322,40 @@ export async function runMediaAnalysis(
     const { provider, model } = selected;
     servedBy = provider.id;
 
-    const blocked = await budgetGuard();
-    if (blocked) return blocked;
+    const prompt = args.prompt ?? spec.defaultPrompt;
+    const reservation = await reserveBudget(selected, {
+      promptTokens: media.reduce(
+        (sum, { mimeType }) =>
+          sum +
+          (mediaKind(mimeType) === "image"
+            ? PLANNED.imageTokens
+            : PLANNED.mediaTokens),
+        textTokens(prompt),
+      ),
+      completionTokens: args.max_output_tokens ?? PLANNED.outputTokens,
+    });
+    if ("error" in reservation) return reservation.error;
 
     const result = await callModel(selected, spec.capability, () =>
-      provider.analyzeMedia({
-        model: model.id,
-        ...first,
-        more: more.length > 0 ? more : undefined,
-        prompt: args.prompt ?? spec.defaultPrompt,
-        inlineThresholdBytes: spec.inlineThresholdBytes,
-        processingTimeoutMs: spec.processingTimeoutMs,
-        temperature: args.temperature,
-        maxOutputTokens: args.max_output_tokens,
-      }),
+      runReserved(reservation, () =>
+        provider.analyzeMedia({
+          model: model.id,
+          ...first,
+          more: more.length > 0 ? more : undefined,
+          prompt,
+          inlineThresholdBytes: spec.inlineThresholdBytes,
+          processingTimeoutMs: spec.processingTimeoutMs,
+          temperature: args.temperature,
+          maxOutputTokens: args.max_output_tokens,
+        }),
+      ),
     );
 
     const cost = await recordCall({
       tool: spec.toolName,
       providerId: provider.id,
       model,
+      reservation,
       usage: result.usage,
     });
 
@@ -366,7 +433,7 @@ export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
         .string()
         .optional()
         .describe(
-          `Override extension-based mime type detection (e.g. '${spec.mimeExample}').`,
+          `Override extension-based mime type detection (e.g. '${spec.mimeExample}'). Only image, audio and video types; a local file must hold that kind of data.`,
         ),
       temperature: z.number().min(0).max(2).optional(),
       max_output_tokens: z.number().int().positive().optional(),

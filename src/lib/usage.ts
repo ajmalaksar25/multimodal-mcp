@@ -3,7 +3,6 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { configDir } from "./credentials.js";
-import { dailyBudgetUsd } from "./env.js";
 
 // One line of usage.jsonl: a single tool call that hit a model.
 export interface UsageRecord {
@@ -158,26 +157,4 @@ export function aggregate(records: UsageRecord[]): UsageSummary {
     bump(summary.byDay, rec.ts.slice(0, 10), rec);
   }
   return summary;
-}
-
-export interface BudgetStatus {
-  exceeded: boolean;
-  spentToday: number;
-  budget: number;
-}
-
-// Returns null when no DAILY_BUDGET_USD is configured (zero overhead — no log
-// read). Otherwise sums today's (UTC) estimated spend from the log. Fail-open:
-// a read error returns null so an analytics glitch never blocks a real call.
-export async function checkDailyBudget(): Promise<BudgetStatus | null> {
-  const budget = dailyBudgetUsd();
-  if (budget === undefined) return null;
-  try {
-    const today = new Date().toISOString().slice(0, 10);
-    const records = await readUsage({ since: today });
-    const spentToday = records.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
-    return { exceeded: spentToday >= budget, spentToday, budget };
-  } catch {
-    return null;
-  }
 }

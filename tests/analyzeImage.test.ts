@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as gemini from "../src/providers/gemini.js";
 import { handleAnalyzeImage } from "../src/tools/analyzeImage.js";
+import { JPEG, PNG } from "./fixtures.js";
 
 describe("analyze_image tool", () => {
   let spy: ReturnType<typeof vi.spyOn>;
@@ -17,7 +18,7 @@ describe("analyze_image tool", () => {
       usage: { promptTokens: 50, completionTokens: 8 },
     });
     tempPath = join(tmpdir(), `mmcp-img-${Date.now()}.png`);
-    writeFileSync(tempPath, Buffer.from("fake image"));
+    writeFileSync(tempPath, PNG);
     cleanup.push(tempPath);
   });
 
@@ -79,7 +80,7 @@ describe("analyze_image tool", () => {
 
   it("respects mime_type override on unknown extension", async () => {
     const noExtPath = join(tmpdir(), `mmcp-img-override-${Date.now()}.bin`);
-    writeFileSync(noExtPath, Buffer.from("data"));
+    writeFileSync(noExtPath, JPEG);
     cleanup.push(noExtPath);
     await handleAnalyzeImage({ image: noExtPath, mime_type: "image/jpeg" });
     expect(spy).toHaveBeenCalledWith(

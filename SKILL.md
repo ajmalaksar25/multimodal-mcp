@@ -50,6 +50,8 @@ that you can't do directly.
   YouTube links for video), or an array to ask one question about several.
 - **Cost**: model calls return `cost_usd` and token counts; `cost_usd` is absent
   when the price is unknown.
+- **Files must be real media**: a local file that isn't image, audio or video data is
+  refused. The user may also limit the folders (`MULTIMODAL_MCP_ALLOWED_DIRS`).
 - **Pass absolute file paths** to the analyze tools. The server's working directory
   is whatever the host launched it in, so relative paths are unreliable.
 - **`generate_image` returns file paths, not pixels.** Read the returned path to view

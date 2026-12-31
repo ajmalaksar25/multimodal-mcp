@@ -8,12 +8,15 @@ import { callModel, effectiveCostTier } from "../models/registry.js";
 import {
   assertCapability,
   backendInput,
-  budgetGuard,
   errorResult,
   loadInlineImages,
+  PLANNED,
   providerInput,
   recordCall,
+  reserveBudget,
   resolveSelection,
+  runReserved,
+  textTokens,
   videoUsageOutput,
 } from "./shared.js";
 
@@ -154,32 +157,45 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       );
     }
 
-    const blocked = await budgetGuard();
-    if (blocked) return blocked;
-
     const outputDir = await resolveOutputDir(args.output_dir, "videos");
     const inputImages = args.input_images?.length
       ? await loadInlineImages(args.input_images)
       : undefined;
 
+    const videoCount = args.n ?? 1;
+    const videoSeconds =
+      videoCount * (args.duration_sec ?? PLANNED.videoSeconds);
+    const reservation = await reserveBudget(selected, {
+      promptTokens:
+        textTokens(args.prompt) +
+        (inputImages?.length ?? 0) * PLANNED.imageTokens,
+      videoCount,
+      videoSeconds,
+      videoTokens: videoSeconds * PLANNED.videoTokensPerSecond,
+    });
+    if ("error" in reservation) return reservation.error;
+
     const result = await callModel(selected, "video_generation", () =>
-      generate({
-        model: model.id,
-        prompt: args.prompt,
-        outputDir,
-        filenameFn: (mimeType, index) =>
-          timestampedFilename(extensionFromMime(mimeType), index),
-        durationSec: args.duration_sec,
-        aspectRatio: args.aspect_ratio,
-        resolution: args.resolution,
-        negativePrompt: args.negative_prompt,
-        generateAudio: args.generate_audio,
-        n: args.n,
-        inputImages,
-      }),
+      runReserved(reservation, () =>
+        generate({
+          model: model.id,
+          prompt: args.prompt,
+          outputDir,
+          filenameFn: (mimeType, index) =>
+            timestampedFilename(extensionFromMime(mimeType), index),
+          durationSec: args.duration_sec,
+          aspectRatio: args.aspect_ratio,
+          resolution: args.resolution,
+          negativePrompt: args.negative_prompt,
+          generateAudio: args.generate_audio,
+          n: args.n,
+          inputImages,
+        }),
+      ),
     );
 
     if (result.files.length === 0) {
+      await reservation.settle(0);
       return errorResult(
         `Model ${model.id} returned no video. It may have been filtered by safety policies. ${result.text ?? ""}`.trim(),
       );
@@ -189,6 +205,7 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       tool: "generate_video",
       providerId: provider.id,
       model,
+      reservation,
       usage: result.usage,
     });
 

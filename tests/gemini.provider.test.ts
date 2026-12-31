@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as gemini from "../src/providers/gemini.js";
+import { MaybeBilledError } from "../src/providers/types.js";
 
 // A minimal fake of the @google/genai client surface the provider uses.
 function fakeClient(overrides: Record<string, unknown> = {}) {
@@ -313,6 +314,42 @@ describe("gemini provider", () => {
     );
   }, 10000);
 
+  it("generateVideo says when a failed clip may still be billed", async () => {
+    const ask = (operation: object, client: object = {}) => {
+      gemini.setClient(
+        "gemini",
+        fakeClient({
+          models: { generateVideos: vi.fn().mockResolvedValue(operation) },
+          operations: {
+            getVideosOperation: vi.fn().mockRejectedValue(new Error("offline")),
+          },
+          ...client,
+        }),
+      );
+      return gemini
+        .generateVideo({
+          model: "veo-3.1-fast-generate-preview",
+          prompt: "x",
+          outputDir: tmp,
+          filenameFn: (_m, i) => `c-${i}.mp4`,
+          pollIntervalMs: 1,
+        })
+        .catch((error) => error);
+    };
+    expect(await ask({ done: false })).toBeInstanceOf(MaybeBilledError);
+    const ready = {
+      done: true,
+      response: { generatedVideos: [{ video: { uri: "u" } }] },
+    };
+    const download = vi.fn().mockRejectedValue(new Error("disk full"));
+    expect(await ask(ready, { files: { download } })).toBeInstanceOf(
+      MaybeBilledError,
+    );
+    const refused = await ask({ done: true, error: { message: "bad" } });
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused).not.toBeInstanceOf(MaybeBilledError);
+  });
+
   it("generateVideo throws when the operation returns an error", async () => {
     gemini.setClient(
       "gemini",
@@ -425,7 +462,21 @@ describe("gemini provider", () => {
           },
         }),
       );
-      await expect(ask()).rejects.toThrow(/files\/ab-1.*disk full/);
+      const failed = ask();
+      await expect(failed).rejects.toThrow(/files\/ab-1.*disk full/);
+      await expect(failed).rejects.toBeInstanceOf(MaybeBilledError);
+    });
+
+    it("may be billed for a clip it stopped waiting for", async () => {
+      const failWith = (message: string) => {
+        const create = vi.fn().mockRejectedValue(new Error(message));
+        gemini.setClient("gemini", fakeClient({ interactions: { create } }));
+        return ask().catch((error) => error);
+      };
+      expect(await failWith("Request timed out")).toBeInstanceOf(
+        MaybeBilledError,
+      );
+      expect(await failWith("bad prompt")).not.toBeInstanceOf(MaybeBilledError);
     });
 
     it("refuses what the model can't do before paying for it", async () => {
