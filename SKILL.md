@@ -1,20 +1,20 @@
 ---
 name: multimodal
 description: >-
-  Read and create images/audio/video through the multimodal MCP (Google Gemini &
-  Vertex). Use when you need to SEE or GENERATE media you otherwise can't:
-  describe/OCR a screenshot or image, transcribe audio, summarize a video,
-  critique a design, or generate/edit images (text-to-image and image-to-image)
-  with the Nano Banana / Gemini image models. Triggers: "what's in this image",
-  "read this screenshot", "transcribe", "generate an image", "make a logo/icon",
-  "edit this picture", "image-to-image".
+  Read images, audio and video, and create images and video, through the
+  multimodal MCP (Gemini, Vertex AI and OpenAI). Use when you need to SEE or
+  GENERATE media you otherwise can't: describe/OCR a screenshot or image,
+  transcribe audio, summarize a video, critique a design, generate or edit images
+  (text-to-image and image-to-image), or make a short video. Triggers: "what's in
+  this image", "read this screenshot", "transcribe", "generate an image", "make a
+  logo/icon", "edit this picture", "image-to-image", "make a video".
 ---
 
 # multimodal
 
-A gateway to Google's multimodal models, exposed as MCP tools (and a matching CLI).
-Use it whenever a task needs vision/audio/video understanding or image generation
-that you can't do directly.
+A gateway to multimodal models from Google and OpenAI, exposed as MCP tools (and a
+matching CLI). Use it whenever a task needs vision/audio/video understanding, or
+image or video generation, that you can't do directly.
 
 ## When to use
 
@@ -27,6 +27,7 @@ that you can't do directly.
 - **Create an image asset** → `generate_image` (text-to-image). Pass `input_images`
   to edit/compose from references (image-to-image). Set `aspect_ratio` / `image_size`
   for layout/resolution.
+- **Create a video** → `generate_video`. Always paid, and the call takes minutes.
 - **Cheap text / second opinion** → `generate_text`.
 - **Choose another model than the default** → `list_models` with `capability` or
   `query`. Not needed otherwise: every tool picks a suitable model by itself.
@@ -36,11 +37,11 @@ that you can't do directly.
 | Tool | Key args | Returns |
 |---|---|---|
 | `list_models` | `capability?`, `query?`, `provider?`, `include_paid?`, `refresh?` | overview, or matching models with prices |
-| `generate_text` | `prompt`, `model?`, `system?`, `backend?` | text |
-| `analyze_image` | `image` (abs path, URL, or array), `prompt?`, `model?`, `backend?` | description text |
-| `analyze_audio` | `audio` (abs path, URL, or array), `prompt?`, `backend?` | transcript text |
-| `analyze_video` | `video` (abs path, URL, YouTube link, or array), `prompt?`, `backend?` | description text |
-| `generate_image` | `prompt`, `input_images?` (paths), `aspect_ratio?`, `image_size?`, `model?`, `output_dir?`, `confirm_paid?`, `backend?` | saved file paths |
+| `generate_text` | `prompt`, `model?`, `system?`, `provider?` | text |
+| `analyze_image` | `image` (abs path, URL, or array), `prompt?`, `model?`, `provider?` | description text |
+| `analyze_audio` | `audio` (abs path, URL, or array), `prompt?`, `provider?` | transcript text |
+| `analyze_video` | `video` (abs path, URL, YouTube link, or array), `prompt?`, `provider?` | description text |
+| `generate_image` | `prompt`, `input_images?` (paths), `aspect_ratio?`, `image_size?`, `model?`, `output_dir?`, `confirm_paid?`, `provider?` | saved file paths |
 | `generate_video` | `prompt`, `confirm_paid` (required), `input_images?`, `duration_sec?`, `aspect_ratio?`, `resolution?`, `model?`, `output_dir?` | saved file paths (takes minutes) |
 | `get_usage_stats` | `since?`, `until?` (ISO dates) | usage summary (calls, tokens, est. cost by model/tool/backend) |
 
@@ -64,9 +65,9 @@ that you can't do directly.
   describe the edit in `prompt`.
 - **Aspect ratio / resolution** (`aspect_ratio`, `image_size`) are best honored by the
   Pro image models.
-- **Backends**: default is `gemini` (AI Studio). Pass `backend: "vertex"` to route a
-  call through Vertex AI (needs Google Cloud project + ADC). `provider` is the same
-  setting and also takes `openai`.
+- **Providers**: default is `gemini` (AI Studio). Pass `provider: "vertex"` for
+  Vertex AI (needs a Google Cloud project + ADC) or `provider: "openai"` for text,
+  image analysis and image generation. `backend` is the older name.
 
 ## Examples
 
@@ -88,6 +89,7 @@ generate_image { "prompt": "app icon, rounded, gradient", "model": "gemini-3-pro
 
 The same capabilities are available in the terminal: `multimodal-mcp analyze <file>`,
 `multimodal-mcp generate "<prompt>" --ref <path> --aspect 16:9`,
+`multimodal-mcp video "<prompt>" --confirm-paid`,
 `multimodal-mcp models`, `multimodal-mcp stats`. Run `multimodal-mcp setup` once (guided:
 open key page, paste, verify, store) — or `login` — and `doctor` to check setup. Each call
 logs a usage record to `~/.multimodal-mcp/usage.jsonl`
