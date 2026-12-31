@@ -1,18 +1,18 @@
 import { requireOpenRouterKey } from "../lib/env.js";
-import { INLINE_BYTES, mediaKind, toBase64 } from "../lib/media.js";
+import { mediaKind } from "../lib/media.js";
+import type { Capability, ProviderModel } from "../models/model.js";
 import {
-  type Capability,
-  newestPricedFirst,
-  type ProviderModel,
-} from "../models/model.js";
-import { ChatApi, type ChatResponse, chatResult } from "./chatApi.js";
+  ChatApi,
+  type ChatResponse,
+  chatResult,
+  imagePart,
+} from "./chatApi.js";
 import type {
   AnalyzeMediaOptions,
   GenerateImageResult,
   GenerateResult,
   GenerateTextOptions,
   ListedModel,
-  MediaInput,
   Provider,
 } from "./types.js";
 
@@ -21,25 +21,11 @@ const ANY_FREE_MODEL = "openrouter/free";
 const isFree = (id: string): boolean =>
   id === ANY_FREE_MODEL || id.endsWith(":free");
 
+// OpenRouter takes audio and video only from accounts with a paid balance, even
+// for its free models, so those inputs are left to other providers.
 const CAPABILITY_FOR: Record<string, Capability> = {
   text: "text",
   image: "image_understanding",
-  audio: "audio_understanding",
-  video: "video_understanding",
-};
-
-const GEMMA = /^google\/gemma-([\d.]+)-31b-it:free$/;
-const NEMOTRON_OMNI = /^nvidia\/nemotron-([\d.]+)-.*omni.*:free$/;
-const DEFAULT_FAMILIES: Partial<Record<Capability, RegExp[]>> = {
-  text: [GEMMA],
-  image_understanding: [GEMMA],
-  audio_understanding: [NEMOTRON_OMNI],
-  video_understanding: [GEMMA, NEMOTRON_OMNI],
-};
-
-const AUDIO_FORMATS: Record<string, string> = {
-  "audio/mpeg": "mp3",
-  "audio/mp4": "m4a",
 };
 
 interface OpenRouterModel {
@@ -68,7 +54,7 @@ export class OpenRouterProvider implements Provider {
     name: "OpenRouter",
     baseUrl: () => "https://openrouter.ai/api/v1",
     key: requireOpenRouterKey,
-    retries: 1, // a failed try counts towards the daily limit too
+    retries: 4, // free models are often busy, and a new try picks another
   });
 
   async discoverModels(): Promise<ListedModel[]> {
@@ -119,10 +105,10 @@ export class OpenRouterProvider implements Provider {
   }
 
   defaultModel(
-    capability: Capability,
+    _capability: Capability,
     models: ProviderModel[],
   ): ProviderModel | undefined {
-    return newestPricedFirst(DEFAULT_FAMILIES[capability] ?? [], models);
+    return models.find((m) => m.id === ANY_FREE_MODEL);
   }
 
   knownModel(id: string): ProviderModel {
@@ -147,17 +133,16 @@ export class OpenRouterProvider implements Provider {
 
   async analyzeMedia(opts: AnalyzeMediaOptions): Promise<GenerateResult> {
     const media = [opts, ...(opts.more ?? [])];
-    const bytes = media.reduce((sum, m) => sum + (m.data?.size ?? 0), 0);
-    if (bytes > INLINE_BYTES) {
+    if (media.some((m) => mediaKind(m.mimeType) !== "image")) {
       throw new Error(
-        `OpenRouter takes up to ${INLINE_BYTES / 1024 / 1024} MB of files per call. Use a shorter or smaller file, or provider "gemini".`,
+        'OpenRouter takes audio and video only from accounts with a paid balance, so it is used for text and images here. Use provider "gemini" or "vertex".',
       );
     }
-    const parts = await Promise.all(media.map(mediaPart));
+    const images = await Promise.all(media.map(imagePart));
     return this.chat(opts, [
       {
         role: "user",
-        content: [{ type: "text", text: opts.prompt }, ...parts],
+        content: [{ type: "text", text: opts.prompt }, ...images],
       },
     ]);
   }
@@ -197,27 +182,4 @@ export class OpenRouterProvider implements Provider {
     }
     return chatResult(json, json.model ?? opts.model);
   }
-}
-
-async function mediaPart({ filePath, mimeType, data }: MediaInput) {
-  const kind = mediaKind(mimeType);
-  if (kind === "audio") {
-    if (!data) {
-      throw new Error(
-        'OpenRouter takes audio as a local file, not a URL. Download it first, or use provider "gemini".',
-      );
-    }
-    return {
-      type: "input_audio",
-      input_audio: {
-        data: await toBase64(data),
-        format: AUDIO_FORMATS[mimeType] ?? mimeType.replace("audio/", ""),
-      },
-    };
-  }
-  const type = mimeType === "video/quicktime" ? "video/mov" : mimeType;
-  const url = data ? `data:${type};base64,${await toBase64(data)}` : filePath;
-  return kind === "video"
-    ? { type: "video_url", video_url: { url } }
-    : { type: "image_url", image_url: { url } };
 }

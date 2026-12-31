@@ -46,8 +46,8 @@ on its own; only call `list_models` (with `capability` or `query`) to pick anoth
 - **Providers**: `provider` is `gemini` (AI Studio), `vertex` (GCP + ADC),
   `openai`, or `openrouter` (`backend` is an alias). `gemini` and `vertex` do
   everything; `openai` does text, image analysis, and image generation;
-  `openrouter` does text and all analysis, with free models only. Free models
-  may keep what they are sent, so don't send confidential files there.
+  `openrouter` does text and image analysis, with free models only. They may
+  keep what they are sent, so don't send confidential files there.
 - **Cost and progress**: calls return `cost_usd` (omitted if unknown) and token
   counts. Slow calls send MCP progress every 10 seconds if the client asks.
 

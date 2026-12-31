@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { INLINE_BYTES } from "../src/lib/media.js";
-import { type Capability, estimateCost } from "../src/models/model.js";
+import { estimateCost } from "../src/models/model.js";
 import {
   forgetModelsInMemory,
   mayBePaid,
@@ -38,7 +37,7 @@ describe("OpenRouterProvider", () => {
     forgetModelsInMemory();
   });
 
-  it("offers only the free models, with what each can take", async () => {
+  it("offers only the free models, and no audio or video, which need a balance", async () => {
     const inputs = (...input_modalities: string[]) => ({
       architecture: { input_modalities },
     });
@@ -53,11 +52,7 @@ describe("OpenRouterProvider", () => {
     const listed = await provider.discoverModels();
     const models = listed.map((m) => provider.describeModel(m));
     expect(models.map((m) => m.id)).toEqual([GEMMA, "openrouter/free"]);
-    expect(models[0]?.capabilities).toEqual([
-      "image_understanding",
-      "text",
-      "video_understanding",
-    ]);
+    expect(models[0]?.capabilities).toEqual(["image_understanding", "text"]);
   });
 
   it("counts a free call as $0, not as unknown", () => {
@@ -107,50 +102,76 @@ describe("OpenRouterProvider", () => {
     });
   });
 
-  it.each([
-    [
-      "image/png",
-      { type: "image_url", image_url: { url: "data:image/png;base64,YQ==" } },
-    ],
-    [
-      "video/quicktime",
-      { type: "video_url", video_url: { url: "data:video/mov;base64,YQ==" } },
-    ],
-    [
-      "audio/mpeg",
-      { type: "input_audio", input_audio: { data: "YQ==", format: "mp3" } },
-    ],
-    [
-      "audio/wav",
-      { type: "input_audio", input_audio: { data: "YQ==", format: "wav" } },
-    ],
-  ])("sends %s the way OpenRouter takes it", async (mimeType, part) => {
+  it("sends a local image as data and an image URL as it is", async () => {
     const mock = stubFetch(answer("seen"));
+    const image = { mimeType: "image/png" };
     await provider.analyzeMedia({
+      ...image,
       model: GEMMA,
-      filePath: "a",
-      mimeType,
+      filePath: "a.png",
       data: new Blob(["a"]),
-      prompt: "what is it?",
+      more: [{ ...image, filePath: "https://x.y/b.png" }],
+      prompt: "what changed?",
     });
     expect(sent(mock).messages[0].content).toEqual([
-      { type: "text", text: "what is it?" },
-      part,
+      { type: "text", text: "what changed?" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,YQ==" } },
+      { type: "image_url", image_url: { url: "https://x.y/b.png" } },
     ]);
   });
 
-  it("sends nothing for an audio URL or files that are too large", async () => {
+  it("sends no audio or video, even to a free model", async () => {
     const mock = stubFetch(answer("x"));
-    const media = { model: GEMMA, filePath: "https://x.y/a.mp3", prompt: "?" };
-    await expect(
-      provider.analyzeMedia({ ...media, mimeType: "audio/mpeg" }),
-    ).rejects.toThrow(/not a URL/);
-    const half = new Blob([new Uint8Array(INLINE_BYTES / 2 + 1)]);
-    const video = { filePath: "a.mp4", mimeType: "video/mp4", data: half };
-    await expect(
-      provider.analyzeMedia({ ...media, ...video, more: [video] }),
-    ).rejects.toThrow(/up to 18 MB/);
+    for (const mimeType of ["audio/mpeg", "video/mp4"]) {
+      await expect(
+        provider.analyzeMedia({
+          model: GEMMA,
+          filePath: "a",
+          mimeType,
+          data: new Blob(["a"]),
+          prompt: "?",
+        }),
+      ).rejects.toThrow(/paid balance.*provider "gemini"/);
+    }
     expect(mock).not.toHaveBeenCalled();
+  });
+
+  it("tries again when the free model it was given is busy", async () => {
+    vi.useFakeTimers();
+    const busy = { error: { message: "Provider returned error", code: 429 } };
+    const mock = vi
+      .fn()
+      .mockResolvedValueOnce(reply(busy, 429))
+      .mockResolvedValueOnce(reply({ ...answer("hello"), model: GEMMA }));
+    vi.stubGlobal("fetch", mock);
+    try {
+      const call = provider.generateText({
+        model: "openrouter/free",
+        prompt: "hi",
+      });
+      await vi.runAllTimersAsync();
+      expect(await call).toMatchObject({ text: "hello", model: GEMMA });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says why a call failed, without the account's id", async () => {
+    stubFetch(
+      {
+        error: {
+          message: "Provider returned error",
+          metadata: { raw: "unknown field" },
+        },
+        user_id: "user_123",
+      },
+      400,
+    );
+    await expect(
+      provider.generateText({ model: GEMMA, prompt: "hi" }),
+    ).rejects.toThrow(
+      /failed \(400\): Provider returned error: unknown field$/,
+    );
   });
 
   it.each([
@@ -169,13 +190,10 @@ describe("OpenRouterProvider", () => {
     expect(mock.mock.calls[0]?.[0]).toMatch(/\/key$/);
   });
 
-  it("has a default for each kind of media that is on offer", () => {
-    const omni = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free";
-    const models = [omni, GEMMA].map((id) => provider.describeModel({ id }));
-    const pick = (capability: Capability) =>
-      provider.defaultModel(capability, models)?.id;
-    expect(pick("image_understanding")).toBe(GEMMA);
-    expect(pick("audio_understanding")).toBe(omni);
-    expect(pick("image_generation")).toBeUndefined();
+  it("defaults to the router that picks a free model", () => {
+    const models = [GEMMA, "openrouter/free"].map((id) =>
+      provider.describeModel({ id }),
+    );
+    expect(provider.defaultModel("text", models)?.id).toBe("openrouter/free");
   });
 });

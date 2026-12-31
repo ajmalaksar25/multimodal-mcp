@@ -177,19 +177,19 @@ Each call runs on one provider, chosen with `provider` or with a qualified model
 - **`gemini`** (default) — Google AI Studio, authenticated with `GEMINI_API_KEY`.
 - **`vertex`** — Vertex AI on Google Cloud, using `GCP_PROJECT_ID` (+ optional `GCP_LOCATION`, default `global`) and Application Default Credentials (`gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` pointing at a service-account JSON).
 - **`openai`** — text, image analysis and image generation, authenticated with `OPENAI_API_KEY`.
-- **`openrouter`** — text and image, audio and video analysis with [OpenRouter](https://openrouter.ai)'s free models, authenticated with `OPENROUTER_API_KEY`. See [OpenRouter](#openrouter-free-models).
+- **`openrouter`** — text and image analysis with [OpenRouter](https://openrouter.ai)'s free models, authenticated with `OPENROUTER_API_KEY`. See [OpenRouter](#openrouter-free-models).
 
 The same Gemini model ids work on `gemini` and `vertex`; choose `vertex` to bill and quota through your Google Cloud project.
 
 ### OpenRouter: free models
 
-With a free OpenRouter account and [key](https://openrouter.ai/settings/keys) you can analyze images, audio and video without paying. This server calls only OpenRouter's free models: any other model is refused, and every request also tells OpenRouter to charge nothing. Free calls run even when `DAILY_BUDGET_USD` is used up.
+With a free OpenRouter account and [key](https://openrouter.ai/settings/keys) you can generate text and analyze images without paying. This server calls only OpenRouter's free models: any other model is refused, and every request also tells OpenRouter to charge nothing. Free calls run even when `DAILY_BUDGET_USD` is used up.
 
-- **Limits**, as documented on 2026-12-31: 20 requests a minute and 50 a day, or 1,000 a day once you have ever bought 10 credits ([docs](https://openrouter.ai/docs/api/reference/limits)). Popular free models are sometimes busy; try again or name another one.
+- **Default model:** `openrouter/free`, which hands each call to one of the free models. The answer names the one that was used. To always get the same one, pass its id as `model`.
+- **Busy models:** free models are often overloaded. A busy one is tried again, up to four times, and the default can then get another model. A call can still fail at busy times; try it again later.
+- **Limits**, as documented on 2026-12-31: 20 requests a minute and 50 a day, or 1,000 a day once you have ever bought 10 credits ([docs](https://openrouter.ai/docs/api/reference/limits)).
 - **Privacy:** some free models are hosted by companies that may keep your prompts and files or train on them. Your [privacy settings](https://openrouter.ai/settings/privacy) decide which ones may be used, so don't send anything confidential. If they leave no host for a model, the call fails with OpenRouter's message.
-- **Files:** up to 18 MB per call. Audio must be a local file. Images and videos can also be URLs, if the model's host takes them. Gemma, the default for video, runs on Google AI Studio, where OpenRouter documents YouTube links only.
-- **Audio** depends on a single free model, which is often unavailable (about a third of its requests failed on 2026-12-30 and 31). For dependable transcripts, use `gemini` or `vertex`.
-- No free model makes images or videos, so those tools need another provider.
+- **No audio or video:** OpenRouter takes those only from accounts with a paid balance ($0.50 and $1 on 2026-12-31), even for its free models. No free model makes images or videos either. Those tools use another connected provider.
 
 ### Model lists
 

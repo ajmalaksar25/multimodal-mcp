@@ -1,5 +1,6 @@
+import { toBase64 } from "../lib/media.js";
 import { maybeBilled, wasCutOff } from "./billing.js";
-import type { GenerateResult } from "./types.js";
+import type { GenerateResult, MediaInput } from "./types.js";
 
 export interface ChatResponse {
   model?: string;
@@ -50,7 +51,7 @@ export class ChatApi {
   async json<T>(path: string, init: RequestInit): Promise<T> {
     const res = await this.fetchWithRetry(path, init);
     if (!res.ok) {
-      const reason = (await res.text()).slice(0, 500);
+      const reason = reasonIn(await res.text());
       throw Object.assign(
         new Error(
           `${this.service.name} ${path} failed (${res.status}): ${reason}`,
@@ -69,6 +70,22 @@ export class ChatApi {
     });
     return maybeBilled(request, wasCutOff);
   }
+}
+
+function reasonIn(body: string): string {
+  let reason = body;
+  try {
+    const { message, metadata } = JSON.parse(body).error;
+    reason = [message, metadata?.raw].filter(Boolean).join(": ") || body;
+  } catch {}
+  return reason.slice(0, 500);
+}
+
+export async function imagePart({ filePath, mimeType, data }: MediaInput) {
+  const url = data
+    ? `data:${mimeType};base64,${await toBase64(data)}`
+    : filePath;
+  return { type: "image_url", image_url: { url } };
 }
 
 export function chatResult(json: ChatResponse, model: string): GenerateResult {

@@ -30,7 +30,7 @@
         },
         {
           "name": "OPENROUTER_API_KEY",
-          "description": "OpenRouter key, for text and media analysis with its free models.",
+          "description": "OpenRouter key, for text and image analysis with its free models.",
           "isRequired": false,
           "isSecret": true
         },

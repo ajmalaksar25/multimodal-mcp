@@ -1,14 +1,18 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openaiBaseUrl, requireOpenAIKey } from "../lib/env.js";
-import { toBase64 } from "../lib/media.js";
 import {
   type Capability,
   newestPricedFirst,
   type ProviderModel,
 } from "../models/model.js";
 import { maybeBilled, wasCutOff } from "./billing.js";
-import { ChatApi, type ChatResponse, chatResult } from "./chatApi.js";
+import {
+  ChatApi,
+  type ChatResponse,
+  chatResult,
+  imagePart,
+} from "./chatApi.js";
 import type {
   AnalyzeMediaOptions,
   GenerateImageOptions,
@@ -186,13 +190,8 @@ export class OpenAIProvider implements Provider {
   }
 
   async analyzeMedia(opts: AnalyzeMediaOptions): Promise<GenerateResult> {
-    const images: object[] = [];
-    for (const { filePath, mimeType, data } of [opts, ...(opts.more ?? [])]) {
-      const url = data
-        ? `data:${mimeType};base64,${await toBase64(data)}`
-        : filePath;
-      images.push({ type: "image_url", image_url: { url } });
-    }
+    const media = [opts, ...(opts.more ?? [])];
+    const images = await Promise.all(media.map(imagePart));
     const json = await this.api.postJson<ChatResponse>("/chat/completions", {
       model: opts.model,
       messages: [
