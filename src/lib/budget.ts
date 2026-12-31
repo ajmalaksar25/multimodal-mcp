@@ -18,9 +18,11 @@ function todaysFile(): string {
   return join(configDir(), `spend-${day}.jsonl`);
 }
 
+const onItsOwnLine = (entry: Entry): string => `\n${JSON.stringify(entry)}\n`;
+
 async function append(file: string, entry: Entry): Promise<void> {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  await appendFile(file, `\n${JSON.stringify(entry)}\n`, { mode: 0o600 });
+  await appendFile(file, onItsOwnLine(entry), { mode: 0o600 });
   await deleteOlderFiles(file).catch(() => {});
 }
 
@@ -51,7 +53,8 @@ async function readLedger(file: string): Promise<Ledger> {
     }
     const { id, hold, budget, usd } = entry ?? {};
     if (id && isAmount(hold) && isAmount(budget)) {
-      if (total(ledger) < budget) ledger.holds.set(id, hold);
+      const earlierCallsLeaveRoom = total(ledger) < budget;
+      if (earlierCallsLeaveRoom) ledger.holds.set(id, hold);
     } else if (isAmount(usd)) {
       if (id) ledger.holds.delete(id);
       ledger.spent += usd;

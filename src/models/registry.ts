@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  defaultBackend,
   geminiConfigured,
   isOffline,
   openaiBaseUrl,
@@ -10,16 +11,10 @@ import {
   vertexConfigured,
 } from "../lib/env.js";
 import { errorMessage } from "../lib/errors.js";
-import { defaultBackend } from "../providers/gemini.js";
 import { GoogleProvider } from "../providers/google.js";
 import { OpenAIProvider } from "../providers/openai.js";
 import type { Provider } from "../providers/types.js";
-import {
-  type Capability,
-  effectiveCostTier,
-  type ProviderModel,
-  qualifiedId,
-} from "./model.js";
+import { type Capability, type ProviderModel, qualifiedId } from "./model.js";
 import { type ModelList, readModelList, writeModelList } from "./modelLists.js";
 
 export type { Provider } from "../providers/types.js";
@@ -31,8 +26,8 @@ export type {
   UsageCounts,
 } from "./model.js";
 export {
-  effectiveCostTier,
   estimateCost,
+  mayBePaid,
   priceLabel,
   qualifiedId,
 } from "./model.js";
@@ -112,20 +107,20 @@ export function defaultProviderId(): string {
 
 const knownProviderIds = (): string[] => FACTORIES.map((f) => f.id);
 
-const FRESH_MS = 24 * 60 * 60_000;
-const RECENT_MS = 60_000;
+const RENEW_AFTER_MS = 24 * 60 * 60_000;
+const MIN_ASK_INTERVAL_MS = 60_000;
 
 const _lists = new Map<string, ModelList>();
 const _failedAt = new Map<string, number>();
 const _asking = new Map<string, Promise<ModelList | undefined>>();
 
-export function clearModelCache(): void {
+export function forgetModelsInMemory(): void {
   _lists.clear();
   _failedAt.clear();
   _asking.clear();
 }
 
-function accountOf(providerId: string): string | undefined {
+function accountFingerprint(providerId: string): string | undefined {
   try {
     const account = FACTORIES.find((f) => f.id === providerId)?.account?.();
     return createHash("sha256")
@@ -139,14 +134,15 @@ function accountOf(providerId: string): string | undefined {
 
 const ageOf = (list: ModelList): number => {
   const age = Date.now() - list.at;
-  return age >= 0 ? age : Number.POSITIVE_INFINITY;
+  const clockWasSetBack = age < 0;
+  return clockWasSetBack ? Number.POSITIVE_INFINITY : age;
 };
 
 function knownList(providerId: string): ModelList | undefined {
-  const account = accountOf(providerId);
+  const account = accountFingerprint(providerId);
   let list = _lists.get(providerId);
   if (list?.account !== account) list = undefined;
-  if (!list || ageOf(list) > RECENT_MS) {
+  if (!list || ageOf(list) > MIN_ASK_INTERVAL_MS) {
     const saved = readModelList(providerId);
     if (saved && saved.account === account && (!list || saved.at > list.at)) {
       list = saved;
@@ -161,7 +157,7 @@ function askForModels(p: Provider): Promise<ModelList | undefined> {
   if (running) return running;
   const asking = (async () => {
     try {
-      const account = accountOf(p.id);
+      const account = accountFingerprint(p.id);
       const models = await p.discoverModels();
       if (models.length === 0) throw new Error("empty model list");
       if (account === undefined) return undefined;
@@ -188,11 +184,12 @@ async function modelsForProvider(
   if (isOffline()) return p.bundledModels();
   let list = knownList(p.id);
   const justFailed =
-    maxAgeMs > 0 && Date.now() - (_failedAt.get(p.id) ?? 0) < RECENT_MS;
+    maxAgeMs > 0 &&
+    Date.now() - (_failedAt.get(p.id) ?? 0) < MIN_ASK_INTERVAL_MS;
   if (!justFailed) {
     if (!list || ageOf(list) >= maxAgeMs) {
       list = (await askForModels(p)) ?? list;
-    } else if (ageOf(list) > FRESH_MS) {
+    } else if (ageOf(list) > RENEW_AFTER_MS) {
       void askForModels(p);
     }
   }
@@ -266,7 +263,7 @@ function pickCapable(
   includePaid: boolean,
 ): ProviderModel | undefined {
   const capable = models.filter((m) => m.capabilities.includes(capability));
-  const nonPaid = capable.find((m) => effectiveCostTier(m) !== "paid");
+  const nonPaid = capable.find((m) => m.costTier !== "paid");
   if (nonPaid) return nonPaid;
   return includePaid ? capable[0] : undefined;
 }
@@ -318,7 +315,7 @@ export async function selectModel(
 }
 
 async function lookUp(providers: Provider[], id: string): Promise<Selection[]> {
-  for (const maxAge of [undefined, RECENT_MS]) {
+  for (const maxAge of [undefined, MIN_ASK_INTERVAL_MS]) {
     const lists = await Promise.all(
       providers.map(async (provider) => {
         const models = await modelsForProvider(provider, maxAge);

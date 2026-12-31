@@ -1,13 +1,7 @@
-import { randomUUID } from "node:crypto";
-import {
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { configDir } from "../lib/credentials.js";
+import { replaceFile } from "../lib/files.js";
 import type { ListedModel } from "../providers/types.js";
 
 export interface ModelList {
@@ -35,13 +29,8 @@ export function readModelList(providerId: string): ModelList | undefined {
 }
 
 export function writeModelList(providerId: string, list: ModelList): void {
-  const path = pathFor(providerId);
-  const tmp = `${path}.${randomUUID()}`;
   try {
     mkdirSync(join(configDir(), "models"), { recursive: true, mode: 0o700 });
-    writeFileSync(tmp, JSON.stringify(list), { mode: 0o600 });
-    renameSync(tmp, path);
-  } catch {
-    rmSync(tmp, { force: true });
-  }
+    replaceFile(pathFor(providerId), JSON.stringify(list));
+  } catch {}
 }

@@ -2,7 +2,6 @@ import { existsSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config as loadDotenv } from "dotenv";
-import { z } from "zod";
 import {
   type Credentials,
   credentialsPath,
@@ -18,24 +17,17 @@ for (const name of [".env.local", ".env"]) {
   }
 }
 
-const envSchema = z.object({
-  GEMINI_API_KEY: z.string().optional(),
-  GCP_PROJECT_ID: z.string().optional(),
-  GCP_LOCATION: z.string().optional(),
-  OPENAI_API_KEY: z.string().optional(),
-  OPENAI_BASE_URL: z.string().optional(),
-  MULTIMODAL_GOOGLE_BACKEND: z.enum(["gemini", "vertex"]).optional(),
-  DAILY_BUDGET_USD: z.string().optional(),
-});
+export type Backend = "gemini" | "vertex";
 
-const parsed = envSchema.safeParse(
-  Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== "")),
-);
-if (!parsed.success) {
-  throw new Error(`Invalid environment: ${parsed.error.message}`);
+export function defaultBackend(): Backend {
+  const name = process.env.MULTIMODAL_GOOGLE_BACKEND || "gemini";
+  if (name !== "gemini" && name !== "vertex") {
+    throw new Error(
+      `MULTIMODAL_GOOGLE_BACKEND must be gemini or vertex, not "${name}".`,
+    );
+  }
+  return name;
 }
-
-export const env = parsed.data;
 
 export function dailyBudgetUsd(): number | undefined {
   const raw = process.env.DAILY_BUDGET_USD;
@@ -65,9 +57,12 @@ function stored(): Credentials {
   return _stored.creds;
 }
 
+const setting = (key: keyof Credentials): string | undefined =>
+  process.env[key] || stored()[key];
+
 function configured(key: keyof Credentials): boolean {
   try {
-    return Boolean(process.env[key] || stored()[key]);
+    return Boolean(setting(key));
   } catch {
     return false;
   }
@@ -84,7 +79,7 @@ function cleanKey(raw: string | undefined): string | undefined {
 }
 
 export function requireOpenAIKey(): string {
-  const key = cleanKey(process.env.OPENAI_API_KEY || stored().OPENAI_API_KEY);
+  const key = cleanKey(setting("OPENAI_API_KEY"));
   if (!key) {
     throw new Error(
       "OPENAI_API_KEY is not set. Create one at https://platform.openai.com/api-keys.",
@@ -94,15 +89,14 @@ export function requireOpenAIKey(): string {
 }
 
 export function openaiBaseUrl(): string {
-  return (
-    process.env.OPENAI_BASE_URL ||
-    env.OPENAI_BASE_URL ||
-    "https://api.openai.com/v1"
-  ).replace(/\/+$/, "");
+  return (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(
+    /\/+$/,
+    "",
+  );
 }
 
 export function requireGeminiKey(): string {
-  const key = cleanKey(env.GEMINI_API_KEY ?? stored().GEMINI_API_KEY);
+  const key = cleanKey(setting("GEMINI_API_KEY"));
   if (!key) {
     throw new Error(
       "GEMINI_API_KEY is not set. Get one at https://aistudio.google.com/app/apikey, or run `multimodal-mcp login`.",
@@ -112,7 +106,7 @@ export function requireGeminiKey(): string {
 }
 
 export function requireVertexConfig(): { project: string; location: string } {
-  const project = env.GCP_PROJECT_ID ?? stored().GCP_PROJECT_ID;
+  const project = setting("GCP_PROJECT_ID");
   if (!project) {
     throw new Error(
       "GCP_PROJECT_ID is not set. Required for the Vertex backend (with Application Default Credentials). Set it or run `multimodal-mcp login`. See https://cloud.google.com/vertex-ai/docs/start/cloud-environment",
@@ -122,5 +116,5 @@ export function requireVertexConfig(): { project: string; location: string } {
 }
 
 export function vertexLocation(): string {
-  return env.GCP_LOCATION ?? stored().GCP_LOCATION ?? "global";
+  return setting("GCP_LOCATION") ?? "global";
 }

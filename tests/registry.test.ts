@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type Capability,
-  clearModelCache,
   defaultProviderId,
-  effectiveCostTier,
   estimateCost,
+  forgetModelsInMemory,
   listModels,
+  mayBePaid,
   type ProviderModel,
   priceLabel,
   selectModel,
@@ -41,7 +41,7 @@ const unpriced: ProviderModel = {
 describe("listModels (offline, gemini connected)", () => {
   afterEach(() => {
     process.env.GCP_PROJECT_ID = "";
-    clearModelCache();
+    forgetModelsInMemory();
   });
 
   it("returns the gemini catalog", async () => {
@@ -74,7 +74,7 @@ describe("listModels (offline, gemini connected)", () => {
 describe("selectModel routing", () => {
   afterEach(() => {
     process.env.GCP_PROJECT_ID = "";
-    clearModelCache();
+    forgetModelsInMemory();
   });
 
   it("picks a cheap default model for a capability", async () => {
@@ -117,7 +117,7 @@ describe("selectModel routing", () => {
 
   it("errors (Q1) on an unqualified id served by 2+ connected providers", async () => {
     process.env.GCP_PROJECT_ID = "test-proj";
-    clearModelCache();
+    forgetModelsInMemory();
     const sel = await selectModel({
       model: "gemini-3.5-flash-lite",
       capability: "text",
@@ -132,7 +132,7 @@ describe("selectModel routing", () => {
 
   it("a provider arg disambiguates without a qualified id", async () => {
     process.env.GCP_PROJECT_ID = "test-proj";
-    clearModelCache();
+    forgetModelsInMemory();
     const sel = await selectModel({
       model: "gemini-3.5-flash-lite",
       provider: "vertex",
@@ -141,7 +141,7 @@ describe("selectModel routing", () => {
     expect("model" in sel && sel.provider.id).toBe("vertex");
   });
 
-  it("errors on an unknown provider in a qualified id", async () => {
+  it("treats an unknown provider prefix as part of the model id", async () => {
     const sel = await selectModel({
       model: "nope:some-model",
       capability: "text",
@@ -239,29 +239,15 @@ describe("estimateCost (video units)", () => {
   });
 });
 
-describe("effectiveCostTier", () => {
-  it("prefers an explicit overlay tier", () => {
-    expect(effectiveCostTier({ costTier: "paid", price: undefined })).toBe(
-      "paid",
-    );
-  });
-
-  it("treats a known-priced model as verifiable (non-paid)", () => {
-    expect(
-      effectiveCostTier({
-        costTier: undefined,
-        price: { per1MInput: 1, source: "api" },
-      }),
-    ).toBe("cheap");
-  });
-
-  it("is undefined when neither tier nor a known price exists", () => {
-    expect(
-      effectiveCostTier({ costTier: undefined, price: undefined }),
-    ).toBeUndefined();
-    expect(
-      effectiveCostTier({ costTier: undefined, price: { source: "unknown" } }),
-    ).toBeUndefined();
+describe("mayBePaid", () => {
+  it.each([
+    ["its tier says paid", { costTier: "paid" }, true],
+    ["its tier says cheap", { costTier: "cheap" }, false],
+    ["only its price is known", { price: { source: "api" } }, false],
+    ["nothing is known", {}, true],
+    ["its price is unknown", { price: { source: "unknown" } }, true],
+  ] as const)("when %s", (_, model, expected) => {
+    expect(mayBePaid(model)).toBe(expected);
   });
 });
 

@@ -4,16 +4,9 @@ import {
   randomBytes,
   scryptSync,
 } from "node:crypto";
-import {
-  existsSync,
-  linkSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
+import { createFileIfAbsent, replaceFile } from "./files.js";
 import { resolvePath } from "./paths.js";
 
 export interface Credentials {
@@ -55,25 +48,13 @@ function deriveKey(salt: Buffer, scryptN: number): Buffer {
   return readFileSync(keyFilePath());
 }
 
-function tempPath(path: string): string {
-  return `${path}.${process.pid}.tmp`;
-}
-
 function ensureKeyFile(): void {
   const keyPath = keyFilePath();
   if (existsSync(keyPath)) {
     if (readFileSync(keyPath).length === KEY_BYTES) return;
     rmSync(keyPath);
   }
-  const temp = tempPath(keyPath);
-  writeFileSync(temp, randomBytes(KEY_BYTES), { mode: 0o600 });
-  try {
-    linkSync(temp, keyPath);
-  } catch {
-    // Another process won, or the file system has no hard links.
-    if (!existsSync(keyPath)) renameSync(temp, keyPath);
-  }
-  rmSync(temp, { force: true });
+  createFileIfAbsent(keyPath, randomBytes(KEY_BYTES));
 }
 
 function encrypt(plaintext: string): Buffer {
@@ -113,21 +94,23 @@ function decryptAt(buf: Buffer, offset: number, scryptN: number): string {
   );
 }
 
+const decryptV2 = (buf: Buffer): string => decryptAt(buf, 1, SCRYPT_N_V2);
+const decryptV1 = (buf: Buffer): string => decryptAt(buf, 0, SCRYPT_N_V1);
+
 function decrypt(buf: Buffer): string {
-  if (buf[0] === FORMAT_VERSION) {
+  const isV2OrV1WithSameFirstByte = buf[0] === FORMAT_VERSION;
+  if (isV2OrV1WithSameFirstByte) {
     try {
-      return decryptAt(buf, 1, SCRYPT_N_V2);
+      return decryptV2(buf);
     } catch {}
   }
-  return decryptAt(buf, 0, SCRYPT_N_V1);
+  return decryptV1(buf);
 }
 
 export function saveCredentials(creds: Credentials): void {
   mkdirSync(configDir(), { recursive: true, mode: 0o700 });
   if (!process.env.MULTIMODAL_MCP_PASSPHRASE) ensureKeyFile();
-  const temp = tempPath(credentialsPath());
-  writeFileSync(temp, encrypt(JSON.stringify(creds)), { mode: 0o600 });
-  renameSync(temp, credentialsPath());
+  replaceFile(credentialsPath(), encrypt(JSON.stringify(creds)));
 }
 
 export function loadStoredCredentials(): Credentials {

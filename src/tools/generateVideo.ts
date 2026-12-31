@@ -5,20 +5,20 @@ import {
   resolveOutputDir,
   timestampedFilename,
 } from "../lib/output.js";
-import { callModel, effectiveCostTier } from "../models/registry.js";
+import { callModel, mayBePaid } from "../models/registry.js";
 import {
+  AT_MOST,
   assertCapability,
   backendInput,
   errorResult,
   loadInlineImages,
-  PLANNED,
+  maxTextTokens,
   providerInput,
   recordCall,
   reserveBudget,
   resolveSelection,
   runReserved,
   savedFiles,
-  textTokens,
   videoUsageOutput,
 } from "./shared.js";
 
@@ -149,11 +149,10 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       );
     }
 
-    const tier = effectiveCostTier(model);
-    if ((tier == null || tier === "paid") && args.confirm_paid !== true) {
+    if (mayBePaid(model) && args.confirm_paid !== true) {
       return errorResult(
         `Video generation with ${model.id} is paid${
-          tier === "paid" ? " (paid tier)" : " (cost unverified)"
+          model.costTier === "paid" ? " (paid tier)" : " (cost unverified)"
         }. Re-call with confirm_paid: true to proceed.`,
       );
     }
@@ -165,14 +164,14 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
 
     const videoCount = args.n ?? 1;
     const videoSeconds =
-      videoCount * (args.duration_sec ?? PLANNED.videoSeconds);
+      videoCount * (args.duration_sec ?? AT_MOST.videoSeconds);
     const reservation = await reserveBudget(selected, {
       promptTokens:
-        textTokens(args.prompt) +
-        (inputImages?.length ?? 0) * PLANNED.imageTokens,
+        maxTextTokens(args.prompt) +
+        (inputImages?.length ?? 0) * AT_MOST.tokensPerImage,
       videoCount,
       videoSeconds,
-      videoTokens: videoSeconds * PLANNED.videoTokensPerSecond,
+      videoTokens: videoSeconds * AT_MOST.tokensPerVideoSecond,
     });
     if ("error" in reservation) return reservation.error;
 

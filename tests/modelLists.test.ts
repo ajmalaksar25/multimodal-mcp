@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   callModel,
-  clearModelCache,
+  forgetModelsInMemory,
   listModels,
   selectModel,
 } from "../src/models/registry.js";
@@ -44,20 +44,20 @@ describe("saved model lists", () => {
       body: null,
     }));
     vi.stubGlobal("fetch", fetchMock);
-    clearModelCache();
+    forgetModelsInMemory();
   });
 
   afterEach(async () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    clearModelCache();
+    forgetModelsInMemory();
     Object.assign(process.env, saved);
     await rm(home, { recursive: true, force: true });
   });
 
   it("asks once, however many calls and sessions need the list", async () => {
     await Promise.all([ids(), ids()]);
-    clearModelCache();
+    forgetModelsInMemory();
     expect(await ids()).toEqual(offered);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
@@ -82,7 +82,7 @@ describe("saved model lists", () => {
   it("answers from an old list at once and renews it behind", async () => {
     await ids();
     age(25 * HOUR);
-    clearModelCache();
+    forgetModelsInMemory();
     const before = offered;
     offered = ["gpt-7-luna"];
     expect(await ids()).toEqual(before);
@@ -114,7 +114,7 @@ describe("saved model lists", () => {
   ])("asks again when the file is damaged: %s", async (text) => {
     await ids();
     writeFileSync(file(), text);
-    clearModelCache();
+    forgetModelsInMemory();
     expect(await ids()).toEqual(offered);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -122,7 +122,7 @@ describe("saved model lists", () => {
   it("looks again for a named model that is newer than the list", async () => {
     await ids();
     age(HOUR);
-    clearModelCache();
+    forgetModelsInMemory();
     offered = [...offered, "gpt-image-2.7-flare"];
     const selected = await selectModel({
       model: "gpt-image-2.7-flare",

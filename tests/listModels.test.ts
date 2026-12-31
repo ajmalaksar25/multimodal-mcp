@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  clearModelCache,
+  forgetModelsInMemory,
   type Provider,
   registerProviderFactory,
 } from "../src/models/registry.js";
@@ -88,7 +88,7 @@ describe("list_models tool", () => {
     beforeEach(() => registerProviderFactory(factory(true)));
     afterEach(() => {
       registerProviderFactory(factory(false));
-      clearModelCache();
+      forgetModelsInMemory();
     });
 
     it("leaves out copies of a listed model, unless searched for", async () => {

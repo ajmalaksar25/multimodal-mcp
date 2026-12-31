@@ -1,12 +1,18 @@
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
+  File,
   GenerateContentResponse,
   GoogleGenAI,
   Model,
   Part,
 } from "@google/genai";
-import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
+import {
+  type Backend,
+  defaultBackend,
+  requireGeminiKey,
+  requireVertexConfig,
+} from "../lib/env.js";
 import { errorMessage } from "../lib/errors.js";
 import { INLINE_BYTES, toBase64 } from "../lib/media.js";
 import { pollUntil } from "../lib/poll.js";
@@ -21,12 +27,6 @@ import type {
   GenerateVideoResult,
   TokenUsage,
 } from "./types.js";
-
-export type Backend = "gemini" | "vertex";
-
-export function defaultBackend(): Backend {
-  return env.MULTIMODAL_GOOGLE_BACKEND === "vertex" ? "vertex" : "gemini";
-}
 
 const _clients: Partial<Record<Backend, GoogleGenAI>> = {};
 
@@ -105,8 +105,11 @@ async function withRetry<T>(fn: () => Promise<T>, retries = 3): Promise<T> {
   }
 }
 
-const paidCall = <T>(fn: () => Promise<T>): Promise<T> =>
-  maybeBilled(withRetry(fn), wasCutOff);
+const paidOnce = <T>(call: Promise<T>): Promise<T> =>
+  maybeBilled(call, wasCutOff);
+
+const paidWithRetry = <T>(fn: () => Promise<T>): Promise<T> =>
+  paidOnce(withRetry(fn));
 
 type Backended<T> = T & { backend?: Backend };
 
@@ -114,7 +117,7 @@ export async function generateText(
   opts: Backended<GenerateTextOptions>,
 ): Promise<GenerateResult> {
   const client = await getClient(opts.backend);
-  const response = await paidCall(() =>
+  const response = await paidWithRetry(() =>
     client.models.generateContent({
       model: opts.model,
       contents: opts.prompt,
@@ -130,31 +133,37 @@ export async function generateText(
 
 const DEFAULT_PROCESSING_TIMEOUT_MS = 5 * 60_000;
 
-async function uploadFile(
+async function upload(
   client: GoogleGenAI,
   file: Blob,
   mimeType: string,
-  timeoutMs: number,
-  uploads: string[],
-): Promise<Part> {
+): Promise<File & { name: string }> {
   // A Blob, not the path: given a path the SDK puts the file name in an HTTP
   // header, which fails for any name outside Latin-1.
-  let uploaded = await client.files.upload({ file, config: { mimeType } });
+  const uploaded = await client.files.upload({ file, config: { mimeType } });
   const { name } = uploaded;
   if (!name) throw new Error("The uploaded file has no name.");
-  uploads.push(name);
-  uploaded = await pollUntil(
+  return { ...uploaded, name };
+}
+
+async function waitUntilActive(
+  client: GoogleGenAI,
+  uploaded: File & { name: string },
+  timeoutMs: number,
+): Promise<string | undefined> {
+  const { name } = uploaded;
+  const { state, uri } = await pollUntil<File>(
     uploaded,
     () => withRetry(() => client.files.get({ name })),
-    ({ state }) => state !== "PROCESSING",
+    (file) => file.state !== "PROCESSING",
     { intervalMs: 2000, timeoutMs, label: `Files API processing of ${name}` },
   );
-  if (uploaded.state !== "ACTIVE") {
+  if (state !== "ACTIVE") {
     throw new Error(
-      `Files API upload did not become ACTIVE; final state: ${uploaded.state ?? "unknown"}.`,
+      `Files API upload did not become ACTIVE; final state: ${state ?? "unknown"}.`,
     );
   }
-  return { fileData: { fileUri: uploaded.uri, mimeType } };
+  return uri;
 }
 
 export async function analyzeMedia(
@@ -163,7 +172,7 @@ export async function analyzeMedia(
   const client = await getClient(opts.backend);
   const timeoutMs = opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
   const threshold = opts.inlineThresholdBytes ?? INLINE_BYTES;
-  const uploads: string[] = [];
+  const uploadedNames: string[] = [];
   try {
     const parts: Part[] = [];
     let inlineBytes = 0;
@@ -173,9 +182,10 @@ export async function analyzeMedia(
         continue;
       }
       if (inlineBytes + data.size > threshold) {
-        parts.push(
-          await uploadFile(client, data, mimeType, timeoutMs, uploads),
-        );
+        const uploaded = await upload(client, data, mimeType);
+        uploadedNames.push(uploaded.name);
+        const fileUri = await waitUntilActive(client, uploaded, timeoutMs);
+        parts.push({ fileData: { fileUri, mimeType } });
         continue;
       }
       inlineBytes += data.size;
@@ -183,7 +193,7 @@ export async function analyzeMedia(
     }
     parts.push({ text: opts.prompt });
 
-    const response = await paidCall(() =>
+    const response = await paidWithRetry(() =>
       client.models.generateContent({
         model: opts.model,
         contents: [{ role: "user", parts }],
@@ -195,7 +205,7 @@ export async function analyzeMedia(
     );
     return shapeResult(response, opts.model);
   } finally {
-    for (const name of uploads) {
+    for (const name of uploadedNames) {
       await client.files.delete({ name }).catch(() => {});
     }
   }
@@ -226,7 +236,7 @@ export async function generateImage(
       ? { aspectRatio: opts.aspectRatio, imageSize: opts.imageSize }
       : undefined;
 
-  const response = await paidCall(() =>
+  const response = await paidWithRetry(() =>
     client.models.generateContent({
       model: opts.model,
       contents,
@@ -314,7 +324,7 @@ async function omniVideo(opts: VideoCall): Promise<GenerateVideoResult> {
   }
   const client = await getClient(opts.backend);
   const timeoutMs = opts.processingTimeoutMs ?? VIDEO_GEN_TIMEOUT_MS;
-  const interaction = await maybeBilled(
+  const interaction = await paidOnce(
     client.interactions.create(
       {
         model: opts.model,
@@ -339,7 +349,6 @@ async function omniVideo(opts: VideoCall): Promise<GenerateVideoResult> {
       },
       { timeout: timeoutMs, maxRetries: 0 },
     ),
-    wasCutOff,
   );
 
   const video = interaction.output_video;
@@ -417,7 +426,7 @@ async function veoVideo(opts: VideoCall): Promise<GenerateVideoResult> {
     ? { imageBytes: first.data, mimeType: first.mimeType }
     : undefined;
 
-  let operation = await paidCall(() =>
+  let operation = await paidWithRetry(() =>
     client.models.generateVideos({
       model: opts.model,
       prompt: opts.prompt,

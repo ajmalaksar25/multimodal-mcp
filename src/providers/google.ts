@@ -1,11 +1,11 @@
+import type { Backend } from "../lib/env.js";
 import {
   type Capability,
   type ModelPrice,
-  newestOf,
+  newestPricedFirst,
   type ProviderModel,
 } from "../models/model.js";
 import {
-  type Backend,
   analyzeMedia as geminiAnalyzeMedia,
   generateImage as geminiGenerateImage,
   generateText as geminiGenerateText,
@@ -192,7 +192,8 @@ const DEFAULT_FAMILIES: Partial<Record<Capability, RegExp[]>> = {
   ],
 };
 
-const CALLS = /^(generateContent|embedContent|predict|predictLongRunning)$/;
+const SUPPORTED_ACTIONS =
+  /^(generateContent|embedContent|predict|predictLongRunning)$/;
 
 const NOT_FOR_ANSWERS =
   /-live(-|$)|-live-|transcribe|deep-research|antigravity|computer-use|genie|-decision-/;
@@ -222,7 +223,7 @@ export class GoogleProvider implements Provider {
     return (await listRawModels(this.backend))
       .filter(
         ({ supportedActions: calls }) =>
-          !calls?.length || calls.some((c) => CALLS.test(c)),
+          !calls?.length || calls.some((c) => SUPPORTED_ACTIONS.test(c)),
       )
       .map((m) => ({
         id: (m.name ?? "").replace(/^(publishers\/google\/)?models\//, ""),
@@ -258,7 +259,7 @@ export class GoogleProvider implements Provider {
     capability: Capability,
     models: ProviderModel[],
   ): ProviderModel | undefined {
-    return newestOf(DEFAULT_FAMILIES[capability] ?? [], models);
+    return newestPricedFirst(DEFAULT_FAMILIES[capability] ?? [], models);
   }
 
   knownModel(id: string): ProviderModel | undefined {

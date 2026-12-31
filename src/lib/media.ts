@@ -42,11 +42,18 @@ export function detectMime(input: string, kind: MediaKind): string | null {
   return type?.startsWith(kind) ? type : null;
 }
 
+const JPEG = "\xff\xd8\xff";
+const PNG = "\x89PNG\r\n\x1a\n";
+const WEBM = "\x1a\x45\xdf\xa3";
+const WMV = "\x30\x26\xb2\x75\x8e\x66\xcf\x11";
+const MPEG_VIDEO = "\0\0\x01\xb3";
+const MPEG_PROGRAM = "\0\0\x01\xba";
+
 function kindsOf(head: string): MediaKind[] {
   const at = (offset: number, ...texts: string[]): boolean =>
     texts.some((text) => head.startsWith(text, offset));
 
-  if (at(0, "\xff\xd8\xff", "\x89PNG\r\n\x1a\n", "GIF87a", "GIF89a")) {
+  if (at(0, JPEG, PNG, "GIF87a", "GIF89a")) {
     return ["image"];
   }
   if (at(0, "RIFF", "RF64")) {
@@ -64,7 +71,7 @@ function kindsOf(head: string): MediaKind[] {
   if (at(0, "ID3\x02", "ID3\x03", "ID3\x04") || isAudioFrame(head)) {
     return ["audio"];
   }
-  if (at(0, "OggS", "\x1a\x45\xdf\xa3", "\x30\x26\xb2\x75\x8e\x66\xcf\x11")) {
+  if (at(0, "OggS", WEBM, WMV)) {
     return ["audio", "video"];
   }
   // MOV and M4A without ftyp, which start with a size, not text.
@@ -72,7 +79,7 @@ function kindsOf(head: string): MediaKind[] {
   if (!isText && at(4, "moov", "mdat", "wide", "free", "skip")) {
     return ["audio", "video"];
   }
-  if (at(0, "FLV\x01", "\0\0\x01\xb3", "\0\0\x01\xba")) return ["video"];
+  if (at(0, "FLV\x01", MPEG_VIDEO, MPEG_PROGRAM)) return ["video"];
   return [];
 }
 
@@ -82,7 +89,8 @@ function kindsOf(head: string): MediaKind[] {
 function isAudioFrame(head: string): boolean {
   const [sync = 0, second = 0, third = 0] = Buffer.from(head, "latin1");
   if (sync !== 0xff) return false;
-  if ((second & 0xf6) === 0xf0) return true;
+  const isAac = (second & 0xf6) === 0xf0;
+  if (isAac) return true;
   const version = (second >> 3) & 3;
   const layer = (second >> 1) & 3;
   const bitrate = third >> 4;

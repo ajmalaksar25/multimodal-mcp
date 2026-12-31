@@ -39,25 +39,26 @@ export interface UsageFilter {
   until?: string;
 }
 
-function normalizeBound(
-  value: string | undefined,
-  endOfDay: boolean,
-): string | undefined {
-  if (!value) return undefined;
-  if (!value.includes("T")) {
-    return endOfDay ? `${value}T23:59:59.999Z` : value;
-  }
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? value : d.toISOString();
+const isDay = (value: string): boolean => !value.includes("T");
+
+function toUtc(time: string): string {
+  const d = new Date(time);
+  return Number.isNaN(d.getTime()) ? time : d.toISOString();
 }
+
+const startOf = (value: string): string =>
+  isDay(value) ? value : toUtc(value);
+
+const endOf = (value: string): string =>
+  isDay(value) ? `${value}T23:59:59.999Z` : toUtc(value);
 
 export async function readUsage(
   filter: UsageFilter = {},
 ): Promise<UsageRecord[]> {
   const path = usageLogPath();
   if (!existsSync(path)) return [];
-  const since = normalizeBound(filter.since, false);
-  const until = normalizeBound(filter.until, true);
+  const since = filter.since && startOf(filter.since);
+  const until = filter.until && endOf(filter.until);
   const records: UsageRecord[] = [];
   const rl = createInterface({
     input: createReadStream(path, "utf8"),

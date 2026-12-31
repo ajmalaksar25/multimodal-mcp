@@ -51,12 +51,12 @@ export function qualifiedId(m: Pick<ProviderModel, "id" | "provider">): string {
   return `${m.provider}:${m.id}`;
 }
 
-export function effectiveCostTier(
+export function mayBePaid(
   model: Pick<ProviderModel, "costTier" | "price">,
-): CostTier | undefined {
-  if (model.costTier != null) return model.costTier;
-  if (model.price && model.price.source !== "unknown") return "cheap";
-  return undefined;
+): boolean {
+  if (model.costTier != null) return model.costTier === "paid";
+  const hasKnownPrice = model.price && model.price.source !== "unknown";
+  return !hasKnownPrice;
 }
 
 export interface UsageCounts {
@@ -91,24 +91,26 @@ export function estimateCost(
   return Number.isNaN(cost) ? undefined : Math.round(cost * rate * 1e9) / 1e9;
 }
 
+const UNKNOWN = Number.NaN;
+
 function costOf(p: ModelPrice, usage: UsageCounts): number {
   const { promptTokens, completionTokens, imageCount, imageTokens } = usage;
   if (p.perSecond != null) {
-    return p.perSecond * (usage.videoSeconds ?? Number.NaN);
+    return p.perSecond * (usage.videoSeconds ?? UNKNOWN);
   }
-  if (p.perVideo != null) return p.perVideo * (usage.videoCount ?? Number.NaN);
+  if (p.perVideo != null) return p.perVideo * (usage.videoCount ?? UNKNOWN);
 
   const perImage =
     (usage.imageSize === "4K" ? p.perImage4K : undefined) ??
     p.perImage ??
-    Number.NaN;
+    UNKNOWN;
   if (imageCount && p.per1MInput == null) return imageCount * perImage;
-  if (promptTokens == null) return Number.NaN;
+  if (promptTokens == null) return UNKNOWN;
   if (p.upToInputTokens != null && promptTokens > p.upToInputTokens) {
-    return Number.NaN;
+    return UNKNOWN;
   }
 
-  const at = (tokens: number, per1M = Number.NaN): number =>
+  const at = (tokens: number, per1M = UNKNOWN): number =>
     tokens === 0 ? 0 : (tokens / 1_000_000) * per1M;
   const cached = usage.cachedTokens ?? 0;
   const images = p.per1MImageInput != null ? (usage.imageInputTokens ?? 0) : 0;
@@ -118,7 +120,7 @@ function costOf(p: ModelPrice, usage: UsageCounts): number {
     at(cached, p.per1MCachedInput);
 
   if (p.per1MVideoOutput != null) {
-    const video = usage.videoTokens ?? Number.NaN;
+    const video = usage.videoTokens ?? UNKNOWN;
     return (
       input +
       at(video, p.per1MVideoOutput) +
@@ -139,7 +141,7 @@ function costOf(p: ModelPrice, usage: UsageCounts): number {
       at(usage.thoughtsTokens ?? 0, p.per1MOutput)
     );
   }
-  return input + at(completionTokens ?? Number.NaN, p.per1MOutput);
+  return input + at(completionTokens ?? UNKNOWN, p.per1MOutput);
 }
 
 export function priceLabel(model: ProviderModel): string | undefined {
@@ -158,7 +160,7 @@ export function priceLabel(model: ProviderModel): string | undefined {
   return parts.length > 0 ? parts.join(", ") : undefined;
 }
 
-export function newestOf(
+export function newestPricedFirst(
   families: RegExp[],
   models: ProviderModel[],
 ): ProviderModel | undefined {

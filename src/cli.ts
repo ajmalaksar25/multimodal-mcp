@@ -12,7 +12,7 @@ import {
   saveCredentials,
 } from "./lib/credentials.js";
 import { startDashboard } from "./lib/dashboard.js";
-import { dailyBudgetUsd } from "./lib/env.js";
+import { type Backend, dailyBudgetUsd, defaultBackend } from "./lib/env.js";
 import { errorMessage } from "./lib/errors.js";
 import { detectMime } from "./lib/media.js";
 import { openBrowser } from "./lib/open.js";
@@ -29,11 +29,7 @@ import {
   priceLabel,
   qualifiedId,
 } from "./models/registry.js";
-import {
-  type Backend,
-  defaultBackend,
-  validateBackend,
-} from "./providers/gemini.js";
+import { validateBackend } from "./providers/gemini.js";
 import { runStdioServer } from "./server.js";
 import { handleAnalyzeAudio } from "./tools/analyzeAudio.js";
 import { handleAnalyzeImage } from "./tools/analyzeImage.js";

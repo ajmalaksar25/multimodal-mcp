@@ -4,7 +4,7 @@ import { openaiBaseUrl, requireOpenAIKey } from "../lib/env.js";
 import { toBase64 } from "../lib/media.js";
 import {
   type Capability,
-  newestOf,
+  newestPricedFirst,
   type ProviderModel,
 } from "../models/model.js";
 import { maybeBilled, wasCutOff } from "./billing.js";
@@ -28,7 +28,7 @@ interface CatalogEntry {
   price?: ProviderModel["price"];
 }
 
-const GPT_IMAGE_PRICE: ProviderModel["price"] = {
+const GPT_IMAGE_2_PRICE: ProviderModel["price"] = {
   per1MInput: 5,
   per1MImageInput: 8,
   per1MImageOutput: 30,
@@ -73,7 +73,7 @@ const OPENAI_CATALOG: CatalogEntry[] = [
     description: "Fast image generation and editing, for quick iterations.",
     capabilities: ["image_generation"],
     costTier: "paid",
-    price: GPT_IMAGE_PRICE,
+    price: GPT_IMAGE_2_PRICE,
   },
   {
     id: "gpt-image-2.6-sunburst",
@@ -81,7 +81,7 @@ const OPENAI_CATALOG: CatalogEntry[] = [
     description: "Image generation and precise edits with fine detail.",
     capabilities: ["image_generation"],
     costTier: "paid",
-    price: GPT_IMAGE_PRICE,
+    price: GPT_IMAGE_2_PRICE,
   },
 ];
 
@@ -108,7 +108,8 @@ function inferCapabilities(id: string): Capability[] {
 }
 
 function toModel(id: string): ProviderModel {
-  const overlay = CATALOG_BY_ID.get(id.replace(/-\d{4}-\d{2}-\d{2}$/, ""));
+  const undatedId = id.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+  const overlay = CATALOG_BY_ID.get(undatedId);
   return {
     id,
     provider: "openai",
@@ -120,7 +121,7 @@ function toModel(id: string): ProviderModel {
       overlay?.costTier ?? (/^gpt-image-/.test(id) ? "paid" : undefined),
     price:
       overlay?.price ??
-      (/^gpt-image-2(\D|$)/.test(id) ? GPT_IMAGE_PRICE : undefined),
+      (/^gpt-image-2(\D|$)/.test(id) ? GPT_IMAGE_2_PRICE : undefined),
   };
 }
 
@@ -196,7 +197,7 @@ export class OpenAIProvider implements Provider {
     capability: Capability,
     models: ProviderModel[],
   ): ProviderModel | undefined {
-    return newestOf(DEFAULT_FAMILIES[capability] ?? [], models);
+    return newestPricedFirst(DEFAULT_FAMILIES[capability] ?? [], models);
   }
 
   async validate(): Promise<void> {

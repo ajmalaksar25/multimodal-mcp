@@ -3,8 +3,8 @@ import { errorMessage } from "../lib/errors.js";
 import {
   type Capability,
   defaultFor,
-  effectiveCostTier,
   listModels,
+  mayBePaid,
   type ProviderModel,
   priceLabel,
   providerStatus,
@@ -174,9 +174,5 @@ async function matching(models: ProviderModel[], args: ListModelsArgs) {
 
 function needsConfirmation(m: ProviderModel): boolean {
   if (m.capabilities.includes("video_generation")) return true;
-  const tier = effectiveCostTier(m);
-  return (
-    m.capabilities.includes("image_generation") &&
-    (tier === "paid" || tier === undefined)
-  );
+  return m.capabilities.includes("image_generation") && mayBePaid(m);
 }

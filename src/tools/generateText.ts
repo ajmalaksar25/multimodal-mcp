@@ -2,15 +2,15 @@ import { z } from "zod";
 import { errorMessage } from "../lib/errors.js";
 import { callModel } from "../models/registry.js";
 import {
+  AT_MOST,
   backendInput,
   errorResult,
-  PLANNED,
+  maxTextTokens,
   providerInput,
   recordCall,
   reserveBudget,
   resolveSelection,
   runReserved,
-  textTokens,
   usageOutput,
 } from "./shared.js";
 
@@ -64,8 +64,8 @@ export async function handleGenerateText(args: GenerateTextArgs) {
     const { provider, model } = selected;
 
     const reservation = await reserveBudget(selected, {
-      promptTokens: textTokens(args.system, args.prompt),
-      completionTokens: args.max_output_tokens ?? PLANNED.outputTokens,
+      promptTokens: maxTextTokens(args.system, args.prompt),
+      completionTokens: args.max_output_tokens ?? AT_MOST.outputTokens,
     });
     if ("error" in reservation) return reservation.error;
 

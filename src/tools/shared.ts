@@ -46,8 +46,10 @@ export function assertCapability(
   capability: Capability,
   tool: string,
 ): ReturnType<typeof errorResult> | null {
-  if (model.capabilities.length === 0) return null;
-  if (model.capabilities.includes(capability)) return null;
+  const capabilitiesUnknown = model.capabilities.length === 0;
+  if (capabilitiesUnknown || model.capabilities.includes(capability)) {
+    return null;
+  }
   const tools = [
     ...new Set(model.capabilities.map((c) => TOOL_FOR[c]).filter(Boolean)),
   ];
@@ -59,16 +61,16 @@ export function assertCapability(
   );
 }
 
-export const PLANNED = {
+export const AT_MOST = {
   outputTokens: 65_536,
-  imageTokens: 10_000,
+  tokensPerImage: 10_000,
   mediaTokens: 1_000_000,
-  bytesPerMediaToken: 10,
+  mediaTokensPerByte: 0.1,
   videoSeconds: 15,
-  videoTokensPerSecond: 6_000,
+  tokensPerVideoSecond: 6_000,
 };
 
-export const textTokens = (...texts: Array<string | undefined>): number =>
+export const maxTextTokens = (...texts: Array<string | undefined>): number =>
   Buffer.byteLength(texts.join(""));
 
 export async function reserveBudget(
@@ -318,14 +320,14 @@ async function runMediaAnalysis(
         (sum, { mimeType, data }) =>
           sum +
           (mediaKind(mimeType) === "image"
-            ? PLANNED.imageTokens
+            ? AT_MOST.tokensPerImage
             : Math.min(
-                PLANNED.mediaTokens,
-                (data?.size ?? Infinity) / PLANNED.bytesPerMediaToken,
+                AT_MOST.mediaTokens,
+                (data?.size ?? Infinity) * AT_MOST.mediaTokensPerByte,
               )),
-        textTokens(prompt),
+        maxTextTokens(prompt),
       ),
-      completionTokens: args.max_output_tokens ?? PLANNED.outputTokens,
+      completionTokens: args.max_output_tokens ?? AT_MOST.outputTokens,
     });
     if ("error" in reservation) return reservation.error;
 

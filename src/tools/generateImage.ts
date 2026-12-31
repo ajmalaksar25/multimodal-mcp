@@ -5,20 +5,20 @@ import {
   resolveOutputDir,
   timestampedFilename,
 } from "../lib/output.js";
-import { callModel, effectiveCostTier } from "../models/registry.js";
+import { callModel, mayBePaid } from "../models/registry.js";
 import {
+  AT_MOST,
   assertCapability,
   backendInput,
   errorResult,
   loadInlineImages,
-  PLANNED,
+  maxTextTokens,
   providerInput,
   recordCall,
   reserveBudget,
   resolveSelection,
   runReserved,
   savedFiles,
-  textTokens,
   usageOutput,
 } from "./shared.js";
 
@@ -167,10 +167,9 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
     );
     if (capError) return capError;
 
-    const tier = effectiveCostTier(model);
-    if ((tier == null || tier === "paid") && args.confirm_paid !== true) {
+    if (mayBePaid(model) && args.confirm_paid !== true) {
       return errorResult(
-        tier === "paid"
+        model.costTier === "paid"
           ? `Model ${model.id} is in the 'paid' cost tier. Re-call with confirm_paid: true to proceed.`
           : `Model ${model.id} has no verified cost. Re-call with confirm_paid: true to proceed.`,
       );
@@ -181,16 +180,16 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       ? await loadInlineImages(args.input_images)
       : undefined;
 
-    const inputTokens = (inputImages?.length ?? 0) * PLANNED.imageTokens;
+    const inputTokens = (inputImages?.length ?? 0) * AT_MOST.tokensPerImage;
     const imageCount = args.n ?? 1;
     const reservation = await reserveBudget(selected, {
-      promptTokens: textTokens(args.prompt) + inputTokens,
+      promptTokens: maxTextTokens(args.prompt) + inputTokens,
       imageInputTokens: inputTokens,
       imageCount,
       imageSize: args.image_size,
       imageTokens:
         model.price?.perImage == null
-          ? imageCount * PLANNED.imageTokens
+          ? imageCount * AT_MOST.tokensPerImage
           : undefined,
     });
     if ("error" in reservation) return reservation.error;
