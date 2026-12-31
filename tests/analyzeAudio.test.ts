@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as gemini from "../src/providers/gemini.js";
 import { handleAnalyzeAudio } from "../src/tools/analyzeAudio.js";
+import { MP3, WAV } from "./fixtures.js";
 
 describe("analyze_audio tool", () => {
   let spy: ReturnType<typeof vi.spyOn>;
@@ -17,7 +18,7 @@ describe("analyze_audio tool", () => {
       usage: { promptTokens: 100, completionTokens: 5 },
     });
     tempPath = join(tmpdir(), `mmcp-test-${Date.now()}.mp3`);
-    writeFileSync(tempPath, Buffer.from("fake audio"));
+    writeFileSync(tempPath, MP3);
     cleanup.push(tempPath);
   });
 
@@ -79,7 +80,7 @@ describe("analyze_audio tool", () => {
 
   it("respects mime_type override on unknown extension", async () => {
     const noExtPath = join(tmpdir(), `mmcp-override-${Date.now()}.bin`);
-    writeFileSync(noExtPath, Buffer.from("data"));
+    writeFileSync(noExtPath, WAV);
     cleanup.push(noExtPath);
     await handleAnalyzeAudio({ audio: noExtPath, mime_type: "audio/wav" });
     expect(spy).toHaveBeenCalledWith(

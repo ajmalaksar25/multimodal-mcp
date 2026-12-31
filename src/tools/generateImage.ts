@@ -8,12 +8,15 @@ import { callModel, effectiveCostTier } from "../models/registry.js";
 import {
   assertCapability,
   backendInput,
-  budgetGuard,
   errorResult,
   loadInlineImages,
+  PLANNED,
   providerInput,
   recordCall,
+  reserveBudget,
   resolveSelection,
+  runReserved,
+  textTokens,
   usageOutput,
 } from "./shared.js";
 
@@ -175,37 +178,52 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       );
     }
 
-    const blocked = await budgetGuard();
-    if (blocked) return blocked;
-
     const outputDir = await resolveOutputDir(args.output_dir, "images");
     const inputImages = args.input_images?.length
       ? await loadInlineImages(args.input_images)
       : undefined;
 
+    const inputTokens = (inputImages?.length ?? 0) * PLANNED.imageTokens;
+    const imageCount = args.n ?? 1;
+    const reservation = await reserveBudget(selected, {
+      promptTokens: textTokens(args.prompt) + inputTokens,
+      imageInputTokens: inputTokens,
+      imageCount,
+      imageSize: args.image_size,
+      // Only for a model that has no price per image.
+      imageTokens:
+        model.price?.perImage == null
+          ? imageCount * PLANNED.imageTokens
+          : undefined,
+    });
+    if ("error" in reservation) return reservation.error;
+
     const result = await callModel(selected, "image_generation", () =>
-      provider.generateImage({
-        model: model.id,
-        prompt: args.prompt,
-        outputDir,
-        filenameFn: (mimeType, index) =>
-          timestampedFilename(extensionFromMime(mimeType), index),
-        temperature: args.temperature,
-        inputImages,
-        aspectRatio: args.aspect_ratio,
-        imageSize: args.image_size,
-        size: args.size,
-        n: args.n,
-        quality: args.quality,
-        background: args.background,
-        outputFormat: args.output_format,
-      }),
+      runReserved(reservation, () =>
+        provider.generateImage({
+          model: model.id,
+          prompt: args.prompt,
+          outputDir,
+          filenameFn: (mimeType, index) =>
+            timestampedFilename(extensionFromMime(mimeType), index),
+          temperature: args.temperature,
+          inputImages,
+          aspectRatio: args.aspect_ratio,
+          imageSize: args.image_size,
+          size: args.size,
+          n: args.n,
+          quality: args.quality,
+          background: args.background,
+          outputFormat: args.output_format,
+        }),
+      ),
     );
 
     const cost = await recordCall({
       tool: "generate_image",
       providerId: provider.id,
       model,
+      reservation,
       usage: result.usage,
       imageCount: result.files.length,
       imageSize: args.image_size,

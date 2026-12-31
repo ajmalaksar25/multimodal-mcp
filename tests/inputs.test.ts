@@ -9,6 +9,7 @@ import * as gemini from "../src/providers/gemini.js";
 import { createServer } from "../src/server.js";
 import { handleAnalyzeImage } from "../src/tools/analyzeImage.js";
 import { handleAnalyzeVideo } from "../src/tools/analyzeVideo.js";
+import { JPEG } from "./fixtures.js";
 
 const YOUTUBE = "https://www.youtube.com/watch?v=abc";
 const PHOTO = "https://example.com/a.png?sig=1";
@@ -21,7 +22,7 @@ let files: Record<"upload" | "get" | "delete", ReturnType<typeof vi.fn>>;
 beforeEach(async () => {
   tmp = await mkdtemp(join(tmpdir(), "mmcp-in-"));
   local = join(tmp, "b.jpg");
-  await writeFile(local, "12345");
+  await writeFile(local, JPEG);
   generate = vi.fn().mockResolvedValue({ text: "seen" });
   files = {
     upload: vi
@@ -109,7 +110,7 @@ describe("several files in one question", () => {
     });
     expect(generate).toHaveBeenCalledOnce();
     expect(sentParts()).toEqual([
-      { inlineData: { data: "MTIzNDU=", mimeType: "image/jpeg" } },
+      { inlineData: { data: JPEG.toString("base64"), mimeType: "image/jpeg" } },
       { fileData: { fileUri: PHOTO, mimeType: "image/png" } },
       { text: "compare" },
     ]);
@@ -132,17 +133,18 @@ describe("several files in one question", () => {
 
   it("uploads what no longer fits inline, then deletes every upload", async () => {
     generate.mockRejectedValue(Object.assign(new Error("no"), { status: 400 }));
+    const photo = {
+      filePath: local,
+      mimeType: "image/jpeg",
+      data: new Blob([JPEG]),
+    };
     await expect(
       gemini.analyzeMedia({
         model: "m",
-        filePath: local,
-        mimeType: "image/jpeg",
-        more: [
-          { filePath: local, mimeType: "image/jpeg" },
-          { filePath: local, mimeType: "image/jpeg" },
-        ],
+        ...photo,
+        more: [photo, photo],
         prompt: "p",
-        inlineThresholdBytes: 7,
+        inlineThresholdBytes: JPEG.length + 2,
       }),
     ).rejects.toThrow("no");
     expect(files.upload).toHaveBeenCalledTimes(2);

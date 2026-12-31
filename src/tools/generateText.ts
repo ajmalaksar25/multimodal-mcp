@@ -2,11 +2,14 @@ import { z } from "zod";
 import { callModel } from "../models/registry.js";
 import {
   backendInput,
-  budgetGuard,
   errorResult,
+  PLANNED,
   providerInput,
   recordCall,
+  reserveBudget,
   resolveSelection,
+  runReserved,
+  textTokens,
   usageOutput,
 } from "./shared.js";
 
@@ -59,22 +62,28 @@ export async function handleGenerateText(args: GenerateTextArgs) {
     if ("error" in selected) return selected.error;
     const { provider, model } = selected;
 
-    const blocked = await budgetGuard();
-    if (blocked) return blocked;
+    const reservation = await reserveBudget(selected, {
+      promptTokens: textTokens(args.system, args.prompt),
+      completionTokens: args.max_output_tokens ?? PLANNED.outputTokens,
+    });
+    if ("error" in reservation) return reservation.error;
 
     const result = await callModel(selected, "text", () =>
-      provider.generateText({
-        model: model.id,
-        prompt: args.prompt,
-        system: args.system,
-        temperature: args.temperature,
-        maxOutputTokens: args.max_output_tokens,
-      }),
+      runReserved(reservation, () =>
+        provider.generateText({
+          model: model.id,
+          prompt: args.prompt,
+          system: args.system,
+          temperature: args.temperature,
+          maxOutputTokens: args.max_output_tokens,
+        }),
+      ),
     );
     const cost = await recordCall({
       tool: "generate_text",
       providerId: provider.id,
       model,
+      reservation,
       usage: result.usage,
     });
 

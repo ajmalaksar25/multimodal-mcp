@@ -93,11 +93,12 @@ describe("cmdStats", () => {
   });
 
   it("shows today's spend against the budget even when a filter leaves today out", async () => {
-    const ts = new Date().toISOString();
+    const today = new Date().toISOString().slice(0, 10);
     await writeFile(
       join(home, "usage.jsonl"),
-      `{"ts":"2026-06-20T09:00:00.000Z","tool":"t","model":"m","backend":"gemini","costUsd":1}\n{"ts":"${ts}","tool":"t","model":"m","backend":"gemini","costUsd":3}\n`,
+      `{"ts":"2026-06-20T09:00:00.000Z","tool":"t","model":"m","backend":"gemini","costUsd":1}\n`,
     );
+    await writeFile(join(home, `spend-${today}.jsonl`), '{"usd":3}\n');
     vi.stubEnv("DAILY_BUDGET_USD", "5");
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     await cmdStats(values({ until: "2026-06-30" }));

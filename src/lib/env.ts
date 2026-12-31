@@ -43,12 +43,18 @@ if (!parsed.success) {
 export const env = parsed.data;
 
 // Read live from process.env (not the cached parse) so it can be set per-call
-// or in tests. Returns undefined unless a positive finite number is configured.
+// or in tests. Throws on a value that isn't an amount, which must not pass for
+// "no limit".
 export function dailyBudgetUsd(): number | undefined {
   const raw = process.env.DAILY_BUDGET_USD;
   if (!raw) return undefined;
   const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? n : undefined;
+  if (!Number.isFinite(n) || n < 0) {
+    throw new Error(
+      `DAILY_BUDGET_USD must be a number of dollars such as 5, not "${raw}".`,
+    );
+  }
+  return n;
 }
 
 // Deterministic/air-gapped mode: connectors skip live model discovery and use

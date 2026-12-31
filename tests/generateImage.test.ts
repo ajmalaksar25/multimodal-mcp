@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readUsage } from "../src/lib/usage.js";
 import * as gemini from "../src/providers/gemini.js";
 import { handleGenerateImage } from "../src/tools/generateImage.js";
+import { PNG } from "./fixtures.js";
 
 describe("generate_image tool", () => {
   let spy: ReturnType<typeof vi.spyOn>;
@@ -125,7 +126,7 @@ describe("generate_image tool", () => {
 
   it("loads input_images and passes them for image-to-image", async () => {
     const refPath = join(tmpdir(), `mmcp-ref-${process.pid}.png`);
-    await writeFile(refPath, Buffer.from("ref-bytes"));
+    await writeFile(refPath, PNG);
     try {
       await handleGenerateImage({
         prompt: "make it night",
@@ -136,7 +137,7 @@ describe("generate_image tool", () => {
         expect.objectContaining({
           inputImages: [
             {
-              data: Buffer.from("ref-bytes").toString("base64"),
+              data: PNG.toString("base64"),
               mimeType: "image/png",
             },
           ],

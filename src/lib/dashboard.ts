@@ -77,6 +77,13 @@ export async function startDashboard(
   opts: DashboardOptions = {},
 ): Promise<Server> {
   const server = createServer(async (req, res) => {
+    // A web page can point its own domain name at 127.0.0.1 and read the answer.
+    const host = req.headers.host?.replace(/:\d+$/, "").toLowerCase();
+    if (host !== "127.0.0.1" && host !== "localhost") {
+      res.writeHead(403, { "content-type": "text/plain" });
+      res.end("Open the dashboard at 127.0.0.1 or localhost.");
+      return;
+    }
     if (req.url?.startsWith("/api/stats")) {
       try {
         const summary = aggregate(await readUsage());
