@@ -201,7 +201,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 
 **Budget guard:** set `DAILY_BUDGET_USD` and any model-invoking tool/CLI call is refused once today's estimated spend (UTC) reaches it. Unset by default (no limit).
 
-- Every process that uses the same `~/.multimodal-mcp` shares one total. A call in progress counts at a high estimate until its cost is known, so near the limit a second call at the same time may be asked to wait.
+- Every process that uses the same `~/.multimodal-mcp` shares one total. A call in progress counts at a high estimate until its cost is known, so near the limit a second call at the same time may be asked to wait. If the server is stopped during a call, that estimate counts until the day ends.
 - A model with no known price is refused while a budget is set.
 - The total is kept in `~/.multimodal-mcp/spend-<date>.jsonl`, which holds amounts only. It is also kept with usage logging off, and deleting `usage.jsonl` doesn't reset it.
 - A call that starts under the budget can end above it, and prices are estimates. Set a limit at the provider too.

@@ -52,6 +52,7 @@ describe("media content check", () => {
     ["MP4", "\0\0\0\x20ftypisom", "video/mp4"],
     ["MOV", "\0\0\0\x14ftypqt  ", "video/quicktime"],
     ["MOV without ftyp", "\0\0\0\x08wide", "video/quicktime"],
+    ["MOV with a long first block", "\x05\0\0\0mdat", "video/quicktime"],
     ["3GP", "\0\0\0\x18ftyp3gp4", "video/3gpp"],
     ["WebM", "\x1a\x45\xdf\xa3", "video/webm"],
     ["AVI", "RIFF\x01\x02\x03\x04AVI LIST", "video/x-msvideo"],

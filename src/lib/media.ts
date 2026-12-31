@@ -30,9 +30,8 @@ function kindsOf(head: string): MediaKind[] {
     return ["audio", "video"];
   }
   // MOV without ftyp, FLV and MPEG.
-  if (at(0, "\0") && at(4, "moov", "mdat", "wide", "free", "skip")) {
-    return ["video"];
-  }
+  if (at(4, "moov", "mdat")) return ["video"];
+  if (at(0, "\0") && at(4, "wide", "free", "skip")) return ["video"];
   if (at(0, "FLV\x01", "\0\0\x01\xb3", "\0\0\x01\xba")) return ["video"];
   return [];
 }
