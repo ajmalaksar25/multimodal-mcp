@@ -1,10 +1,11 @@
 {
   "name": "@ajmalaksar/multimodal-mcp",
-  "version": "0.2.1",
+  "version": "0.3.0",
+  "mcpName": "io.github.ajmalaksar25/multimodal-mcp",
   "description": "MCP server and CLI for multimodal models from Google (Gemini AI Studio and Vertex AI) and OpenAI: image, video, and audio analysis plus image and video generation — for Claude Code and other agents.",
   "type": "module",
   "license": "MIT",
-  "author": "Ajmal Aksar <ajmalaksar25@gmail.com>",
+  "author": "Ajmal Aksar",
   "homepage": "https://github.com/ajmalaksar25/multimodal-mcp#readme",
   "repository": {
     "type": "git",
@@ -15,12 +16,20 @@
   },
   "keywords": [
     "mcp",
+    "mcp-server",
     "gemini",
-    "vertex",
+    "vertex-ai",
+    "openai",
     "nano-banana",
+    "veo",
     "multimodal",
+    "vision",
     "image-generation",
-    "claude-code"
+    "video-generation",
+    "transcription",
+    "claude-code",
+    "codex",
+    "cli"
   ],
   "engines": {
     "node": ">=20"

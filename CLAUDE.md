@@ -17,5 +17,5 @@ MCP server **and** CLI exposing multimodal models from Google (Gemini, Vertex AI
 ## Workflow
 
 - `pnpm run build` (tsc) · `pnpm test` (vitest) · `pnpm run lint` (Biome). All must pass before commit; CI runs them.
-- Release: merge a version bump (`npm version patch --no-git-tag-version`), then push its `v*` tag; `.github/workflows/publish.yml` builds it and, once approved in the `npm` environment, publishes to npm with no token. Workflow actions are pinned to commit hashes. Bump/commit/push/publish **only when asked**.
+- Release: merge a version bump (`npm version patch --no-git-tag-version`, and the two versions in `server.json`), then push its `v*` tag; `.github/workflows/publish.yml` builds it and, once approved in the `npm` environment, publishes to npm and the MCP Registry with no token. Workflow actions are pinned to commit hashes. Bump/commit/push/publish **only when asked**.
 - Confirm before any commit, push, or publish.
