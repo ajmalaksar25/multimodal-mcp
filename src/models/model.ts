@@ -145,6 +145,7 @@ function costOf(p: ModelPrice, usage: UsageCounts): number {
 }
 
 export function priceLabel(model: ProviderModel): string | undefined {
+  if (model.costTier === "free") return "free";
   const p = model.price;
   if (!p) return undefined;
   const parts: string[] = [];

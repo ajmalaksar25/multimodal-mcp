@@ -107,6 +107,7 @@ export interface ListedModel {
   displayName?: string;
   description?: string;
   contextWindow?: number;
+  inputs?: string[]; // what it accepts, when the provider says: text, image…
 }
 
 export interface Provider {
@@ -128,6 +129,8 @@ export interface Provider {
   // What is known about an id the provider doesn't list, such as a retired
   // one the API still accepts, so its calls can be priced.
   knownModel?(id: string): ProviderModel | undefined;
+  // Why this connector won't call a model it doesn't list, if it won't.
+  refusalFor?(id: string): string | undefined;
   // Auth/connectivity check (lists one model). Throws if creds are rejected.
   validate(): Promise<void>;
   generateText(opts: GenerateTextOptions): Promise<GenerateResult>;

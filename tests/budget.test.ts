@@ -243,6 +243,26 @@ describe("tools under a daily budget", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("lets free models run whatever the budget", async () => {
+    vi.stubEnv("DAILY_BUDGET_USD", "0");
+    vi.stubEnv("OPENROUTER_API_KEY", "k");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            '{"choices":[{"message":{"content":"hi"}}],"usage":{"prompt_tokens":3,"completion_tokens":1}}',
+          ),
+      ),
+    );
+    const result = await handleGenerateText({
+      prompt: "x",
+      model: "openrouter:google/gemma-4-31b-it:free",
+    });
+    expect(result.content[0]?.text).toBe("hi");
+    expect(result.content[1]?.text).toContain("cost_usd: 0 (");
+  });
+
   it("can estimate every model that has a price", async () => {
     vi.stubEnv("DAILY_BUDGET_USD", "1000");
     vi.stubEnv("OPENAI_API_KEY", "k");

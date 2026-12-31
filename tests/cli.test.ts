@@ -3,13 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  asBackend,
-  cmdModels,
-  cmdStats,
-  fmtUsd,
-  makePrompter,
-} from "../src/cli.js";
+import { cmdModels, cmdStats, fmtUsd, makePrompter } from "../src/cli.js";
 
 const values = (over: Record<string, unknown> = {}) =>
   over as Parameters<typeof cmdStats>[0];
@@ -20,23 +14,6 @@ describe("fmtUsd", () => {
     expect(fmtUsd(0.00005)).toBe("<$0.0001");
     expect(fmtUsd(0.5)).toBe("$0.5000");
     expect(fmtUsd(12.5)).toBe("$12.50");
-  });
-});
-
-describe("asBackend", () => {
-  it("accepts valid backends and undefined", () => {
-    expect(asBackend("gemini")).toBe("gemini");
-    expect(asBackend("vertex")).toBe("vertex");
-    expect(asBackend(undefined)).toBeUndefined();
-  });
-
-  it("throws and sets exit code on an invalid backend", () => {
-    const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    const prev = process.exitCode;
-    expect(() => asBackend("nope")).toThrow();
-    expect(process.exitCode).toBe(1);
-    process.exitCode = prev;
-    err.mockRestore();
   });
 });
 

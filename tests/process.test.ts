@@ -135,6 +135,22 @@ describe("the CLI as a process", () => {
     expect(stdout).toContain("wins over the saved key");
   }, 20000);
 
+  it("login saves the key of the provider it was asked for", async () => {
+    const env = { OPENAI_BASE_URL: "http://127.0.0.1:1", OPENAI_API_KEY: "" };
+    const login = await run(["login"], { input: "openai\nsaved-key\n", env });
+    expect(login.stdout).toContain("Saved encrypted credentials");
+    const { stdout } = await run(["doctor"], { env });
+    expect(stdout).toMatch(/provider:\s+openai/);
+    expect(stdout).toMatch(/openai key:\s+stored/);
+    expect(stdout).toMatch(/gemini key:\s+none/);
+  }, 30000);
+
+  it("login refuses a provider it doesn't know", async () => {
+    const { code, stderr } = await run(["login"], { input: "opnai\nkey\n" });
+    expect(stderr).toContain('Unknown provider "opnai"; nothing saved.');
+    expect(code).toBe(1);
+  }, 20000);
+
   it("doctor reports usage logging as it really is", async () => {
     const { stdout } = await run(["doctor"], {
       env: { MULTIMODAL_MCP_NO_USAGE_LOG: "0" },

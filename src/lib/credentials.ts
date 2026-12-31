@@ -14,6 +14,7 @@ export interface Credentials {
   GCP_PROJECT_ID?: string;
   GCP_LOCATION?: string;
   OPENAI_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
 }
 
 export function configDir(): string {

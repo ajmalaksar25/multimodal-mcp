@@ -132,7 +132,9 @@ export function savedFiles(
 export const providerInput = z
   .string()
   .optional()
-  .describe("gemini, vertex or openai. Default: the user's setting.");
+  .describe(
+    "gemini, vertex, openai or openrouter. Default: the user's setting.",
+  );
 
 export const backendInput = z
   .string()
