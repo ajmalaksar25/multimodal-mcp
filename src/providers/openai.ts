@@ -99,8 +99,8 @@ function inferCapabilities(id: string): Capability[] {
   const s = id.toLowerCase();
   if (/embedding/.test(s)) return ["embedding"];
   if (/gpt-image|dall-e/.test(s)) return ["image_generation"];
-  if (/(^|[-_])sora/.test(s)) return ["video_generation"];
-  if (/whisper|tts|realtime|moderation|transcribe|audio/.test(s)) return [];
+  if (/sora|whisper|tts|realtime|moderation|transcribe|audio/.test(s))
+    return [];
   if (/^(gpt-|o\d|chatgpt|omni)/.test(s)) {
     return ["text", "image_understanding"];
   }

@@ -42,7 +42,7 @@ Or pick a method manually — environment variables always win over the stored f
 **Option A — `login` (encrypted at rest):**
 
 ```bash
-multimodal-mcp login        # prompts for backend + key, stores it encrypted
+multimodal-mcp login        # prompts for gemini or vertex, stores the key encrypted
 ```
 
 Credentials are written AES-256-GCM encrypted to `~/.multimodal-mcp/credentials.enc`. By default they're sealed with a local key file (`~/.multimodal-mcp/key`, mode `600`) — that prevents accidental leaks (commits, syncs, plaintext config), but the key sits beside the data, so it's leak-prevention rather than protection against someone who can already read your home directory. For **genuine at-rest confidentiality** and a secret you can carry across machines, set a passphrase first — the key is then never written to disk and only the passphrase decrypts:
@@ -114,7 +114,7 @@ An app started from the Dock or the Start menu may not have your shell's `PATH`,
 ```bash
 multimodal-mcp setup            # guided first-run (open key page, paste, verify, store)
 multimodal-mcp doctor           # show configured creds + test connectivity
-multimodal-mcp models [--capability c] [--provider p] [--include-paid] [--refresh] [--json]
+multimodal-mcp models [--capability c] [--provider p] [--refresh] [--json]
 multimodal-mcp text "explain this error" [--model m] [--provider p]
 multimodal-mcp analyze ./screenshot.png [--prompt "what's broken?"] [--provider p]
 multimodal-mcp analyze before.png after.png --prompt "what changed?"       # several files
@@ -129,7 +129,7 @@ multimodal-mcp serve            # run the MCP server over stdio
 multimodal-mcp login | logout   # manage stored credentials
 ```
 
-`analyze` picks image/audio/video by the first file's extension (a YouTube link is video). `generate` saves files and prints their absolute paths. Repeat `--ref` to pass multiple reference images. `--provider` takes `gemini`, `vertex` or `openai`; `--backend` is its older name. `stats` summarizes local usage.
+`analyze` picks image/audio/video by the first file's extension (a YouTube link is video). `generate` saves files and prints their absolute paths. Repeat `--ref` to pass multiple reference images. `--provider` takes `gemini`, `vertex` or `openai`; `--backend` is its older name and takes only `gemini` or `vertex`. `stats` summarizes local usage.
 
 ## Tools
 
@@ -140,7 +140,7 @@ multimodal-mcp login | logout   # manage stored credentials
 | `analyze_audio` | Transcribe or analyze audio (mp3, ogg, opus, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline; larger ones go through the Gemini Files API, which Vertex AI doesn't have, and are deleted from it after the answer. Override the default transcription prompt as needed. |
 | `analyze_image` | Describe or analyze images (jpg, png, webp, gif, heic, heif). Default prompt is a thorough description; override for OCR, design critique, screenshot debugging, chart reading, etc. |
 | `analyze_video` | Describe or analyze video (mp4, mov, webm, mpeg, avi, wmv, flv, 3gp), with a 15-min processing-poll timeout. Default prompt is a scene-by-scene description with `[MM:SS]` timestamps + summary. |
-| `generate_image` | Generate or edit images with Gemini (Nano Banana) or OpenAI (GPT Image). Text-to-image by default; pass `input_images` for image-to-image editing/composition. Gemini takes `aspect_ratio` / `image_size` (best on the Pro models); OpenAI takes `size`, `n`, `quality`, `background` and `output_format`. `preview: true` also returns a small copy of the picture, for agents that can see images. Cheap default `gemini-3.1-flash-lite-image`: it makes 1K images and, on Vertex AI, needs the `global` location. Paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
+| `generate_image` | Generate or edit images with Gemini (Nano Banana) or OpenAI (GPT Image). Text-to-image by default; pass `input_images` for image-to-image editing/composition. Gemini takes `aspect_ratio` / `image_size` (best on the Pro models); OpenAI takes `size`, `n`, `quality`, `background` and `output_format`. `preview: true` also returns a small copy of the picture, for agents that can see images. Cheap default `gemini-3.1-flash-lite-image`: it makes 1K images and, on Vertex AI, needs the `global` location. Paid models, and models without a known price, require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
 | `generate_video` | Generate a video from a prompt and optional images, with Gemini Omni (AI Studio) or Veo (Vertex AI). The call lasts until the video is ready (30 seconds to several minutes). Always paid, so it needs `confirm_paid: true`. Saves to `~/.multimodal-mcp/videos/` (or `output_dir`). |
 | `get_usage_stats` | Summarize locally-logged usage — call counts, token totals, and estimated cost (paid-tier rates) grouped by model, tool, and backend. Optional `since` / `until` ISO date filters. Reads `~/.multimodal-mcp/usage.jsonl`. |
 
@@ -168,11 +168,11 @@ The generate and analyze tools return `cost_usd` and the token counts in `struct
 
 While a slow call runs, such as a video, the server sends a progress update every 10 seconds to apps that ask for them, so they don't give up on it.
 
-Every model-invoking tool also accepts a `provider` arg (`gemini`, `vertex` or `openai`; `backend` is its older name), and logs one usage record per call (see [Usage analytics](#usage-analytics)). Overloads (`503` / `429`) are retried automatically with exponential backoff, except for Gemini Omni video, where a retry could be billed twice.
+Every model-invoking tool also accepts a `provider` arg (`gemini`, `vertex` or `openai`; `backend` is its older name), and logs one usage record per call (see [Usage analytics](#usage-analytics)). Overloads and brief server errors (such as `429` and `503`) are retried automatically with exponential backoff, except for Gemini Omni video, where a retry could be billed twice.
 
 ## Providers
 
-Each call runs on one provider, chosen with `provider` or with a qualified model id such as `openai:gpt-6-luna`. The default is the Google backend in `MULTIMODAL_GOOGLE_BACKEND`; set `MULTIMODAL_DEFAULT_PROVIDER` to use another. When two connected providers serve the same model id, the call returns an error that lists the qualified ids:
+Each call runs on one provider, chosen with `provider` or with a qualified model id such as `openai:gpt-6-luna`. The default is the Google backend in `MULTIMODAL_GOOGLE_BACKEND`, or another connected provider when that one isn't set up; set `MULTIMODAL_DEFAULT_PROVIDER` to choose it yourself. When two connected providers serve the same model id, the call returns an error that lists the qualified ids:
 
 - **`gemini`** (default) — Google AI Studio, authenticated with `GEMINI_API_KEY`.
 - **`vertex`** — Vertex AI on Google Cloud, using `GCP_PROJECT_ID` (+ optional `GCP_LOCATION`, default `global`) and Application Default Credentials (`gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` pointing at a service-account JSON).

@@ -51,7 +51,7 @@ describe("OpenAIProvider", () => {
     expect(cap("gpt-4o")).toEqual(["text", "image_understanding"]);
     expect(cap("gpt-image-2.6-flare")).toEqual(["image_generation"]);
     expect(cap("text-embedding-3-small")).toEqual(["embedding"]);
-    expect(cap("sora-2")).toEqual(["video_generation"]);
+    expect(cap("sora-2")).toEqual([]);
     expect(cap("whisper-1")).toEqual([]);
   });
 

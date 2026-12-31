@@ -49,7 +49,7 @@ Commands:
   serve                          Run the MCP server over stdio (for Claude Code, etc.)
   login                          Store credentials, encrypted, under ~/.multimodal-mcp
   logout                         Delete the stored credentials
-  models [--capability c] [--provider p] [--include-paid] [--refresh] [--json]
+  models [--capability c] [--provider p] [--refresh] [--json]
                                  List the models on offer (--refresh asks the providers now)
   text <prompt> [--model m] [--backend b]
                                  Generate text
