@@ -5,14 +5,17 @@ import {
   isOffline,
   openaiBaseUrl,
   openaiConfigured,
+  openrouterConfigured,
   requireGeminiKey,
   requireOpenAIKey,
+  requireOpenRouterKey,
   requireVertexConfig,
   vertexConfigured,
 } from "../lib/env.js";
 import { errorMessage } from "../lib/errors.js";
 import { GoogleProvider } from "../providers/google.js";
 import { OpenAIProvider } from "../providers/openai.js";
+import { OpenRouterProvider } from "../providers/openrouter.js";
 import type { Provider } from "../providers/types.js";
 import { type Capability, type ProviderModel, qualifiedId } from "./model.js";
 import { type ModelList, readModelList, writeModelList } from "./modelLists.js";
@@ -65,6 +68,13 @@ const FACTORIES: ProviderFactory[] = [
     account: () => `${requireOpenAIKey()} ${openaiBaseUrl()}`,
     create: () => new OpenAIProvider(),
   },
+  {
+    id: "openrouter",
+    isConnected: openrouterConfigured,
+    connectWith: "OPENROUTER_API_KEY",
+    account: requireOpenRouterKey,
+    create: () => new OpenRouterProvider(),
+  },
 ];
 
 export function registerProviderFactory(factory: ProviderFactory): void {
@@ -93,6 +103,12 @@ export function providerStatus(): ProviderStatus[] {
 
 function providerInstance(id: string): Provider | undefined {
   return FACTORIES.find((f) => f.id === id)?.create();
+}
+
+export async function validateProvider(id: string): Promise<void> {
+  const provider = providerInstance(id);
+  if (!provider) throw new Error(unknownProviderError(id));
+  await provider.validate();
 }
 
 export function defaultProviderId(): string {
@@ -246,15 +262,19 @@ function splitQualified(id: string): { providerId?: string; nativeId: string } {
   return { nativeId: id };
 }
 
-function unlistedModel(provider: Provider, id: string): ProviderModel {
-  return (
-    provider.knownModel?.(id) ?? {
-      id,
-      provider: provider.id,
-      displayName: id,
-      capabilities: [],
-    }
-  );
+function unlisted(
+  provider: Provider,
+  id: string,
+): Selection | { error: string } {
+  const refusal = provider.refusalFor?.(id);
+  if (refusal) return { error: refusal };
+  const model = provider.knownModel?.(id) ?? {
+    id,
+    provider: provider.id,
+    displayName: id,
+    capabilities: [],
+  };
+  return { provider, model };
 }
 
 function pickCapable(
@@ -341,7 +361,7 @@ async function selectNamed(
       providerInstance(providerId);
     if (!p) return { error: unknownProviderError(providerId) };
     const [listed] = await lookUp([p], nativeId);
-    return listed ?? { provider: p, model: unlistedModel(p, nativeId) };
+    return listed ?? unlisted(p, nativeId);
   }
 
   if (providers.length === 0) return { error: noProvidersError() };
@@ -360,7 +380,7 @@ async function selectNamed(
   const fallback =
     providers.find((p) => p.id === defaultProviderId()) ?? providers[0];
   if (!fallback) return { error: noProvidersError() };
-  return { provider: fallback, model: unlistedModel(fallback, modelArg) };
+  return unlisted(fallback, modelArg);
 }
 
 export async function callModel<T>(
@@ -397,5 +417,5 @@ function unknownProviderError(id: string): string {
 }
 
 function noProvidersError(): string {
-  return "No providers configured. Set GEMINI_API_KEY (or GCP_PROJECT_ID for Vertex, or OPENAI_API_KEY), or run `multimodal-mcp setup`.";
+  return "No providers configured. Set GEMINI_API_KEY (or GCP_PROJECT_ID for Vertex, OPENAI_API_KEY, or OPENROUTER_API_KEY), or run `multimodal-mcp setup`.";
 }

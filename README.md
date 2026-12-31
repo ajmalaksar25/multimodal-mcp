@@ -1,8 +1,8 @@
 # multimodal-mcp
 
-Multimodal models from Google (Gemini AI Studio **and** Vertex AI) and OpenAI as an **MCP server** and a **CLI**. Give Claude Code — or any agent that can't see images or generate them — the ability to read images, audio, and video and to create images and video.
+Multimodal models from Google (Gemini AI Studio **and** Vertex AI), OpenAI and OpenRouter (free models only) as an **MCP server** and a **CLI**. Give Claude Code — or any agent that can't see images or generate them — the ability to read images, audio, and video and to create images and video.
 
-> Tools: `list_models`, `generate_text`, `analyze_audio`, `analyze_image`, `analyze_video`, `generate_image`, `generate_video`, `get_usage_stats` — on Gemini, Vertex AI and OpenAI. See [Roadmap](#roadmap).
+> Tools: `list_models`, `generate_text`, `analyze_audio`, `analyze_image`, `analyze_video`, `generate_image`, `generate_video`, `get_usage_stats` — on Gemini, Vertex AI, OpenAI and OpenRouter. See [Roadmap](#roadmap).
 
 ## Why
 
@@ -42,7 +42,7 @@ Or pick a method manually — environment variables always win over the stored f
 **Option A — `login` (encrypted at rest):**
 
 ```bash
-multimodal-mcp login        # prompts for gemini or vertex, stores the key encrypted
+multimodal-mcp login        # asks for a provider and its key, stores it encrypted
 ```
 
 Credentials are written AES-256-GCM encrypted to `~/.multimodal-mcp/credentials.enc`. By default they're sealed with a local key file (`~/.multimodal-mcp/key`, mode `600`) — that prevents accidental leaks (commits, syncs, plaintext config), but the key sits beside the data, so it's leak-prevention rather than protection against someone who can already read your home directory. For **genuine at-rest confidentiality** and a secret you can carry across machines, set a passphrase first — the key is then never written to disk and only the passphrase decrypts:
@@ -57,7 +57,7 @@ On Windows the `600` file mode is only weakly enforced, so prefer passphrase mod
 **Option B — environment variables / `.env.local`:**
 
 ```bash
-cp .env.example .env.local   # then fill in GEMINI_API_KEY (gemini) or GCP_PROJECT_ID (vertex)
+cp .env.example .env.local   # then fill in the key of one provider, or GCP_PROJECT_ID (vertex)
 ```
 
 ### Which files the tools can reach
@@ -129,7 +129,7 @@ multimodal-mcp serve            # run the MCP server over stdio
 multimodal-mcp login | logout   # manage stored credentials
 ```
 
-`analyze` picks image/audio/video by the first file's extension (a YouTube link is video). `generate` saves files and prints their absolute paths. Repeat `--ref` to pass multiple reference images. `--provider` takes `gemini`, `vertex` or `openai`; `--backend` is its older name and takes only `gemini` or `vertex`. `stats` summarizes local usage.
+`analyze` picks image/audio/video by the first file's extension (a YouTube link is video). `generate` saves files and prints their absolute paths. Repeat `--ref` to pass multiple reference images. `--provider` takes `gemini`, `vertex`, `openai` or `openrouter`; `--backend` is its older name. `stats` summarizes local usage.
 
 ## Tools
 
@@ -168,7 +168,7 @@ The generate and analyze tools return `cost_usd` and the token counts in `struct
 
 While a slow call runs, such as a video, the server sends a progress update every 10 seconds to apps that ask for them, so they don't give up on it.
 
-Every model-invoking tool also accepts a `provider` arg (`gemini`, `vertex` or `openai`; `backend` is its older name), and logs one usage record per call (see [Usage analytics](#usage-analytics)). Overloads and brief server errors (such as `429` and `503`) are retried automatically with exponential backoff, except for Gemini Omni video, where a retry could be billed twice.
+Every model-invoking tool also accepts a `provider` arg (`gemini`, `vertex`, `openai` or `openrouter`; `backend` is its older name), and logs one usage record per call (see [Usage analytics](#usage-analytics)). Overloads and brief server errors (such as `429` and `503`) are retried automatically with exponential backoff, except for Gemini Omni video, where a retry could be billed twice.
 
 ## Providers
 
@@ -177,8 +177,19 @@ Each call runs on one provider, chosen with `provider` or with a qualified model
 - **`gemini`** (default) — Google AI Studio, authenticated with `GEMINI_API_KEY`.
 - **`vertex`** — Vertex AI on Google Cloud, using `GCP_PROJECT_ID` (+ optional `GCP_LOCATION`, default `global`) and Application Default Credentials (`gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` pointing at a service-account JSON).
 - **`openai`** — text, image analysis and image generation, authenticated with `OPENAI_API_KEY`.
+- **`openrouter`** — text and image analysis with [OpenRouter](https://openrouter.ai)'s free models, authenticated with `OPENROUTER_API_KEY`. See [OpenRouter](#openrouter-free-models).
 
 The same Gemini model ids work on `gemini` and `vertex`; choose `vertex` to bill and quota through your Google Cloud project.
+
+### OpenRouter: free models
+
+With a free OpenRouter account and [key](https://openrouter.ai/settings/keys) you can generate text and analyze images without paying. This server calls only OpenRouter's free models: any other model is refused, and every request also tells OpenRouter to charge nothing. Free calls run even when `DAILY_BUDGET_USD` is used up.
+
+- **Default model:** `openrouter/free`, which hands each call to one of the free models. The answer names the one that was used. To always get the same one, pass its id as `model`.
+- **Busy models:** free models are often overloaded. A busy one is tried again, up to four times, and the default can then get another model. A call can still fail at busy times; try it again later.
+- **Limits**, as documented on 2026-12-31: 20 requests a minute and 50 a day, or 1,000 a day once you have ever bought 10 credits ([docs](https://openrouter.ai/docs/api/reference/limits)).
+- **Privacy:** some free models are hosted by companies that may keep your prompts and files or train on them. Your [privacy settings](https://openrouter.ai/settings/privacy) decide which ones may be used, so don't send anything confidential. If they leave no host for a model, the call fails with OpenRouter's message.
+- **No audio or video:** OpenRouter takes those only from accounts with a paid balance ($0.50 and $1 on 2026-12-31), even for its free models. No free model makes images or videos either. Those tools use another connected provider.
 
 ### Model lists
 
@@ -219,8 +230,9 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | `GCP_LOCATION` | vertex | Region; defaults to `global` |
 | `GOOGLE_APPLICATION_CREDENTIALS` | vertex | Service-account JSON path, or use `gcloud auth application-default login` |
 | `OPENAI_API_KEY` | openai | https://platform.openai.com/api-keys |
+| `OPENROUTER_API_KEY` | openrouter | https://openrouter.ai/settings/keys |
 | `OPENAI_BASE_URL` | openai | Another OpenAI-compatible address (optional) |
-| `MULTIMODAL_DEFAULT_PROVIDER` | — | Default provider: `gemini`, `vertex` or `openai` |
+| `MULTIMODAL_DEFAULT_PROVIDER` | — | Default provider: `gemini`, `vertex`, `openai` or `openrouter` |
 | `MULTIMODAL_GOOGLE_BACKEND` | — | Default Google backend: `gemini` (default) or `vertex` |
 | `MULTIMODAL_MCP_PASSPHRASE` | — | Passphrase to encrypt/decrypt the stored credentials (optional) |
 | `MULTIMODAL_MCP_HOME` | — | Folder for credentials, model lists, the usage log and the daily spend (default `~/.multimodal-mcp`) |
@@ -246,7 +258,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | M3+ | budget enforcement (`DAILY_BUDGET_USD`) | ✓ |
 | M4 | Vertex AI backend (Gemini models) | ✓ |
 | M5 | OpenAI as a provider + live model lists | ✓ |
-| M5+ | OpenRouter as a provider | |
+| M5+ | OpenRouter as a provider (free models) | ✓ |
 | M6− | Usage logging + `stats` CLI / `get_usage_stats` tool + budget guard + web `dashboard` | ✓ |
 | M6 | Ink TUI (`config`, `models`, `jobs`, `usage`) | |
 | M7 | Public release (npm, MCP Registry) | ✓ |

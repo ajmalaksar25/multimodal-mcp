@@ -71,6 +71,8 @@ function configured(key: keyof Credentials): boolean {
 export const geminiConfigured = (): boolean => configured("GEMINI_API_KEY");
 export const vertexConfigured = (): boolean => configured("GCP_PROJECT_ID");
 export const openaiConfigured = (): boolean => configured("OPENAI_API_KEY");
+export const openrouterConfigured = (): boolean =>
+  configured("OPENROUTER_API_KEY");
 
 // Keys are printable ASCII. Drop line breaks and invisible characters picked up
 // while copying: they break the request, and fetch's error quotes the key.
@@ -83,6 +85,16 @@ export function requireOpenAIKey(): string {
   if (!key) {
     throw new Error(
       "OPENAI_API_KEY is not set. Create one at https://platform.openai.com/api-keys.",
+    );
+  }
+  return key;
+}
+
+export function requireOpenRouterKey(): string {
+  const key = cleanKey(setting("OPENROUTER_API_KEY"));
+  if (!key) {
+    throw new Error(
+      "OPENROUTER_API_KEY is not set. Create a free one at https://openrouter.ai/settings/keys, or run `multimodal-mcp login`.",
     );
   }
   return key;

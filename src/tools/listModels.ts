@@ -27,7 +27,10 @@ export const listModelsConfig = {
       .string()
       .optional()
       .describe("Words in the model's id or name, e.g. 'flash image'."),
-    provider: z.string().optional().describe("gemini, vertex or openai."),
+    provider: z
+      .string()
+      .optional()
+      .describe("gemini, vertex, openai or openrouter."),
     include_paid: z.boolean().optional().describe("Default: true."),
     refresh: z
       .boolean()

@@ -2,7 +2,7 @@
 name: multimodal
 description: >-
   Analyze images, audio and video, and generate or edit images and video through
-  the multimodal MCP server (Gemini, Vertex AI and OpenAI). Use when a task
+  the multimodal MCP server (Gemini, Vertex AI, OpenAI and OpenRouter). Use when a task
   needs media understanding or creation you cannot do directly: seeing a
   screenshot, reading text or charts in an image, reviewing a UI, transcribing
   audio, summarizing a video or YouTube link, generating or editing an image, or
@@ -43,9 +43,11 @@ on its own; only call `list_models` (with `capability` or `query`) to pick anoth
   of the first image to check; oversized or unreadable images return a text note.
 - **Paid gating**: paid or unpriced image models and every `generate_video` call
   require `confirm_paid: true`. Set it only when the user agreed to pay.
-- **Providers**: `provider` is `gemini` (AI Studio), `vertex` (GCP + ADC), or
-  `openai` (`backend` is an alias). Audio/video analysis and video generation
-  need `gemini` or `vertex`; `openai` does text, image analysis, and image generation.
+- **Providers**: `provider` is `gemini` (AI Studio), `vertex` (GCP + ADC),
+  `openai`, or `openrouter` (`backend` is an alias). `gemini` and `vertex` do
+  everything; `openai` does text, image analysis, and image generation;
+  `openrouter` does text and image analysis, with free models only. They may
+  keep what they are sent, so don't send confidential files there.
 - **Cost and progress**: calls return `cost_usd` (omitted if unknown) and token
   counts. Slow calls send MCP progress every 10 seconds if the client asks.
 

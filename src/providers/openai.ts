@@ -1,13 +1,18 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openaiBaseUrl, requireOpenAIKey } from "../lib/env.js";
-import { toBase64 } from "../lib/media.js";
 import {
   type Capability,
   newestPricedFirst,
   type ProviderModel,
 } from "../models/model.js";
 import { maybeBilled, wasCutOff } from "./billing.js";
+import {
+  ChatApi,
+  type ChatResponse,
+  chatResult,
+  imagePart,
+} from "./chatApi.js";
 import type {
   AnalyzeMediaOptions,
   GenerateImageOptions,
@@ -131,57 +136,23 @@ function outputMime(format?: string): string {
   return "image/png";
 }
 
-const RETRYABLE = new Set([429, 500, 502, 503, 504]);
-
 export class OpenAIProvider implements Provider {
   readonly id = "openai";
 
-  private async fetchWithRetry(
-    path: string,
-    init: RequestInit,
-    retries = 3,
-  ): Promise<Response> {
-    const url = `${openaiBaseUrl()}${path}`;
-    const key = requireOpenAIKey();
-    const headers = {
-      Authorization: `Bearer ${key}`,
-      ...(init.headers as Record<string, string> | undefined),
-    };
-    for (let attempt = 0; ; attempt++) {
-      const res = await fetch(url, { ...init, headers });
-      if (res.ok || !RETRYABLE.has(res.status) || attempt >= retries)
-        return res;
-      await res.body?.cancel().catch(() => {});
-      const delayMs = 400 * 2 ** attempt + Math.floor(Math.random() * 250);
-      await new Promise((r) => setTimeout(r, delayMs));
-    }
-  }
-
-  private async json<T>(path: string, init: RequestInit): Promise<T> {
-    const res = await this.fetchWithRetry(path, init);
-    if (!res.ok) {
-      const reason = (await res.text()).slice(0, 500);
-      throw Object.assign(
-        new Error(`OpenAI ${path} failed (${res.status}): ${reason}`),
-        { status: res.status },
-      );
-    }
-    return res.json() as Promise<T>;
-  }
-
-  private postJson<T>(path: string, body: unknown): Promise<T> {
-    const request = this.json<T>(path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    return maybeBilled(request, wasCutOff);
-  }
+  private readonly api = new ChatApi({
+    name: "OpenAI",
+    baseUrl: openaiBaseUrl,
+    key: requireOpenAIKey,
+    retries: 3,
+  });
 
   async discoverModels(): Promise<ListedModel[]> {
-    const res = await this.json<{ data?: Array<{ id: string }> }>("/models", {
-      method: "GET",
-    });
+    const res = await this.api.json<{ data?: Array<{ id: string }> }>(
+      "/models",
+      {
+        method: "GET",
+      },
+    );
     return (res.data ?? []).filter((m) => m.id).map(({ id }) => ({ id }));
   }
 
@@ -201,7 +172,7 @@ export class OpenAIProvider implements Provider {
   }
 
   async validate(): Promise<void> {
-    await this.json("/models", { method: "GET" });
+    await this.api.json("/models", { method: "GET" });
   }
 
   async generateText(opts: GenerateTextOptions): Promise<GenerateResult> {
@@ -209,24 +180,19 @@ export class OpenAIProvider implements Provider {
       ...(opts.system ? [{ role: "system", content: opts.system }] : []),
       { role: "user", content: opts.prompt },
     ];
-    const json = await this.postJson<ChatResponse>("/chat/completions", {
+    const json = await this.api.postJson<ChatResponse>("/chat/completions", {
       model: opts.model,
       messages,
       temperature: opts.temperature,
       max_completion_tokens: opts.maxOutputTokens,
     });
-    return this.shapeChat(json, opts.model);
+    return chatResult(json, opts.model);
   }
 
   async analyzeMedia(opts: AnalyzeMediaOptions): Promise<GenerateResult> {
-    const images: object[] = [];
-    for (const { filePath, mimeType, data } of [opts, ...(opts.more ?? [])]) {
-      const url = data
-        ? `data:${mimeType};base64,${await toBase64(data)}`
-        : filePath;
-      images.push({ type: "image_url", image_url: { url } });
-    }
-    const json = await this.postJson<ChatResponse>("/chat/completions", {
+    const media = [opts, ...(opts.more ?? [])];
+    const images = await Promise.all(media.map(imagePart));
+    const json = await this.api.postJson<ChatResponse>("/chat/completions", {
       model: opts.model,
       messages: [
         {
@@ -237,7 +203,7 @@ export class OpenAIProvider implements Provider {
       temperature: opts.temperature,
       max_completion_tokens: opts.maxOutputTokens,
     });
-    return this.shapeChat(json, opts.model);
+    return chatResult(json, opts.model);
   }
 
   async generateImage(
@@ -246,7 +212,7 @@ export class OpenAIProvider implements Provider {
     const json =
       opts.inputImages && opts.inputImages.length > 0
         ? await this.editImage(opts)
-        : await this.postJson<ImageResponse>("/images/generations", {
+        : await this.api.postJson<ImageResponse>("/images/generations", {
             model: opts.model,
             prompt: opts.prompt,
             n: opts.n,
@@ -283,7 +249,7 @@ export class OpenAIProvider implements Provider {
         `mask.${extFor(opts.mask.mimeType)}`,
       );
     }
-    const request = this.json<ImageResponse>("/images/edits", {
+    const request = this.api.json<ImageResponse>("/images/edits", {
       method: "POST",
       body: form,
     });
@@ -320,45 +286,12 @@ export class OpenAIProvider implements Provider {
         : undefined,
     };
   }
-
-  private shapeChat(json: ChatResponse, model: string): GenerateResult {
-    const choice = json.choices?.[0];
-    const text = choice?.message?.content ?? "";
-    return {
-      text,
-      model,
-      noTextReason: text
-        ? undefined
-        : (choice?.message?.refusal ??
-          choice?.finish_reason ??
-          "no reason given"),
-      usage: json.usage
-        ? {
-            promptTokens: json.usage.prompt_tokens,
-            completionTokens: json.usage.completion_tokens,
-            cachedTokens: json.usage.prompt_tokens_details?.cached_tokens,
-          }
-        : undefined,
-    };
-  }
 }
 
 function extFor(mimeType: string): string {
   if (mimeType.includes("jpeg")) return "jpg";
   if (mimeType.includes("webp")) return "webp";
   return "png";
-}
-
-interface ChatResponse {
-  choices?: Array<{
-    message?: { content?: string | null; refusal?: string | null };
-    finish_reason?: string;
-  }>;
-  usage?: {
-    prompt_tokens?: number;
-    completion_tokens?: number;
-    prompt_tokens_details?: { cached_tokens?: number };
-  };
 }
 
 interface ImageResponse {

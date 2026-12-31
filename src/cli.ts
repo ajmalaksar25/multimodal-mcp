@@ -12,7 +12,7 @@ import {
   saveCredentials,
 } from "./lib/credentials.js";
 import { startDashboard } from "./lib/dashboard.js";
-import { type Backend, dailyBudgetUsd, defaultBackend } from "./lib/env.js";
+import { dailyBudgetUsd } from "./lib/env.js";
 import { errorMessage } from "./lib/errors.js";
 import { detectMime } from "./lib/media.js";
 import { openBrowser } from "./lib/open.js";
@@ -25,11 +25,12 @@ import {
 } from "./lib/usage.js";
 import {
   type Capability,
+  defaultProviderId,
   listModels,
   priceLabel,
   qualifiedId,
+  validateProvider,
 } from "./models/registry.js";
-import { validateBackend } from "./providers/gemini.js";
 import { runStdioServer } from "./server.js";
 import { handleAnalyzeAudio } from "./tools/analyzeAudio.js";
 import { handleAnalyzeImage } from "./tools/analyzeImage.js";
@@ -38,25 +39,25 @@ import { handleGenerateImage } from "./tools/generateImage.js";
 import { handleGenerateText } from "./tools/generateText.js";
 import { handleGenerateVideo } from "./tools/generateVideo.js";
 
-const HELP = `multimodal-mcp — Gemini, Vertex AI and OpenAI models for agents and the terminal
+const HELP = `multimodal-mcp — Gemini, Vertex AI, OpenAI and OpenRouter models for agents and the terminal
 
 Usage:
   multimodal-mcp <command> [options]
 
 Commands:
   setup                          Guided first-run: open the key page, paste, verify, store
-  doctor [--backend b]           Report configured credentials + test connectivity
+  doctor [--provider p]           Report configured credentials + test connectivity
   serve                          Run the MCP server over stdio (for Claude Code, etc.)
   login                          Store credentials, encrypted, under ~/.multimodal-mcp
   logout                         Delete the stored credentials
   models [--capability c] [--provider p] [--refresh] [--json]
                                  List the models on offer (--refresh asks the providers now)
-  text <prompt> [--model m] [--backend b]
+  text <prompt> [--model m] [--provider p]
                                  Generate text
-  analyze <file|url>... [--prompt p] [--model m] [--backend b]
+  analyze <file|url>... [--prompt p] [--model m] [--provider p]
                                  Describe/transcribe images, audio or video: local files,
                                  URLs or YouTube links (several files, one question)
-  generate <prompt> [--out dir] [--model m] [--backend b] [--ref path]...
+  generate <prompt> [--out dir] [--model m] [--provider p] [--ref path]...
            [--aspect 16:9] [--size 2K] [--confirm-paid]
                                  Generate or edit an image (repeat --ref for image-to-image)
   video <prompt> [--out dir] [--model m] [--ref path] [--duration 8]
@@ -67,7 +68,8 @@ Commands:
   dashboard [--port 7777] [--open]
                                  Serve the usage dashboard (local web UI) until Ctrl+C
 
-Providers: gemini (GEMINI_API_KEY), vertex (GCP_PROJECT_ID + ADC), openai (OPENAI_API_KEY).
+Providers: gemini (GEMINI_API_KEY), vertex (GCP_PROJECT_ID + ADC), openai (OPENAI_API_KEY),
+  openrouter (OPENROUTER_API_KEY, free models only).
 Pass --provider <id> (or a provider-qualified model, e.g. openai:<model id>) to route.
 Set MULTIMODAL_GOOGLE_BACKEND (gemini|vertex) or MULTIMODAL_DEFAULT_PROVIDER to change the default.
 Usage is logged locally to ~/.multimodal-mcp/usage.jsonl (set MULTIMODAL_MCP_NO_USAGE_LOG=1 to disable).
@@ -97,12 +99,6 @@ export function emit(result: CliResult): void {
   if (cost) console.error(cost.text);
 }
 
-export function asBackend(value: string | undefined): Backend | undefined {
-  if (value === undefined) return undefined;
-  if (value === "gemini" || value === "vertex") return value;
-  fail(`Invalid --backend: ${value}. Use "gemini" or "vertex".`);
-}
-
 function safeLoad(): Credentials {
   try {
     return loadStoredCredentials();
@@ -111,10 +107,10 @@ function safeLoad(): Credentials {
   }
 }
 
-async function verifyBackend(backend: Backend): Promise<boolean> {
-  process.stdout.write(`Verifying ${backend} access… `);
+async function verifyProvider(provider: string): Promise<boolean> {
+  process.stdout.write(`Verifying ${provider} access… `);
   try {
-    await validateBackend(backend);
+    await validateProvider(provider);
     console.log("✓ ok");
     return true;
   } catch (error) {
@@ -129,12 +125,34 @@ async function readAllStdinLines(): Promise<string[]> {
   return Buffer.concat(chunks).toString("utf8").split(/\r?\n/);
 }
 
-const AISTUDIO_KEY_URL = "https://aistudio.google.com/app/apikey";
+interface KeyProvider {
+  name: string;
+  setting: "GEMINI_API_KEY" | "OPENAI_API_KEY" | "OPENROUTER_API_KEY";
+  keyPage: string;
+}
+
+const KEY_PROVIDERS: Record<string, KeyProvider> = {
+  gemini: {
+    name: "Gemini",
+    setting: "GEMINI_API_KEY",
+    keyPage: "https://aistudio.google.com/app/apikey",
+  },
+  openai: {
+    name: "OpenAI",
+    setting: "OPENAI_API_KEY",
+    keyPage: "https://platform.openai.com/api-keys",
+  },
+  openrouter: {
+    name: "OpenRouter",
+    setting: "OPENROUTER_API_KEY",
+    keyPage: "https://openrouter.ai/settings/keys",
+  },
+};
 
 export async function promptAndSave(
   prompts: Prompter,
   offerKeyPage: boolean,
-): Promise<Backend> {
+): Promise<string> {
   let creds: Credentials = {};
   try {
     creds = loadStoredCredentials();
@@ -143,11 +161,17 @@ export async function promptAndSave(
       `${errorMessage(error)}\nSaving new credentials will replace that file.`,
     );
   }
-  const backend: Backend =
-    (await prompts.ask("Backend [gemini/vertex] (gemini): ")) === "vertex"
-      ? "vertex"
-      : "gemini";
-  if (backend === "vertex") {
+  const provider =
+    (await prompts.ask(
+      "Provider [gemini/vertex/openai/openrouter] (gemini): ",
+    )) || "gemini";
+  const keyed = Object.hasOwn(KEY_PROVIDERS, provider)
+    ? KEY_PROVIDERS[provider]
+    : undefined;
+  if (!keyed && provider !== "vertex") {
+    fail(`Unknown provider "${provider}"; nothing saved.`);
+  }
+  if (!keyed) {
     creds.GCP_PROJECT_ID =
       (await prompts.ask("GCP project id: ")) || creds.GCP_PROJECT_ID;
     if (!creds.GCP_PROJECT_ID) fail("No project id entered; nothing saved.");
@@ -159,31 +183,29 @@ export async function promptAndSave(
       "Vertex uses Application Default Credentials (no API key). Run `gcloud auth application-default login` if you haven't.",
     );
   } else {
+    const { name, setting, keyPage } = keyed;
     if (offerKeyPage) {
       const open = (
-        await prompts.ask(`Open ${AISTUDIO_KEY_URL} to create a key? [Y/n]: `)
+        await prompts.ask(`Open ${keyPage} to create a key? [Y/n]: `)
       ).toLowerCase();
-      if (open !== "n") openBrowser(AISTUDIO_KEY_URL);
+      if (open !== "n") openBrowser(keyPage);
     }
-    creds.GEMINI_API_KEY =
-      (await prompts.askSecret("Gemini API key: ")) || creds.GEMINI_API_KEY;
-    if (!creds.GEMINI_API_KEY) fail("No API key entered; nothing saved.");
+    creds[setting] =
+      (await prompts.askSecret(`${name} API key: `)) || creds[setting];
+    if (!creds[setting]) fail("No API key entered; nothing saved.");
   }
   saveCredentials(creds);
   console.log(`Saved encrypted credentials to ${credentialsPath()}.`);
-  if (
-    backend === "gemini" &&
-    process.env.GEMINI_API_KEY &&
-    process.env.GEMINI_API_KEY !== creds.GEMINI_API_KEY
-  ) {
+  const inEnv = keyed && process.env[keyed.setting];
+  if (keyed && inEnv && inEnv !== creds[keyed.setting]) {
     console.log(
-      "GEMINI_API_KEY is also set in the environment and wins over the saved key, so that is the key checked below.",
+      `${keyed.setting} is also set in the environment and wins over the saved key, so that is the key checked below.`,
     );
   }
-  return backend;
+  return provider;
 }
 
-async function askForCredentials(offerKeyPage: boolean): Promise<Backend> {
+async function askForCredentials(offerKeyPage: boolean): Promise<string> {
   // Buffered-line races make sequential readline questions unreliable on a
   // non-TTY stream.
   const interactive = process.stdin.isTTY === true;
@@ -202,13 +224,13 @@ async function askForCredentials(offerKeyPage: boolean): Promise<Backend> {
 }
 
 async function cmdLogin(): Promise<void> {
-  const backend = await askForCredentials(false);
+  const provider = await askForCredentials(false);
   if (!process.env.MULTIMODAL_MCP_PASSPHRASE) {
     console.log(
       "Sealed with a local key file (~/.multimodal-mcp/key) — this prevents accidental leaks (commits, syncs, plaintext config), but the key sits beside the data. For genuine at-rest protection and portability across machines, set MULTIMODAL_MCP_PASSPHRASE before login.",
     );
   }
-  await verifyBackend(backend);
+  await verifyProvider(provider);
 }
 
 interface Prompter {
@@ -273,7 +295,7 @@ export async function cmdModels(values: Values): Promise<void> {
     const tier = m.costTier ? `, ${m.costTier}` : "";
     const price = priceLabel(m);
     console.log(
-      `${qualifiedId(m)}  [${m.provider}${tier}]  ${m.capabilities.join(", ")}${price ? `  ~${price}` : ""}`,
+      `${qualifiedId(m)}  [${m.provider}${tier}]  ${m.capabilities.join(", ")}${price && price !== m.costTier ? `  ~${price}` : ""}`,
     );
   }
   console.log(`\n${models.length} models`);
@@ -281,13 +303,13 @@ export async function cmdModels(values: Values): Promise<void> {
 
 async function cmdText(prompt: string, values: Values): Promise<void> {
   if (!prompt)
-    fail("Usage: multimodal-mcp text <prompt> [--model m] [--backend b]");
+    fail("Usage: multimodal-mcp text <prompt> [--model m] [--provider p]");
   emit(
     await handleGenerateText({
       prompt,
       model: values.model,
       provider: values.provider,
-      backend: asBackend(values.backend),
+      backend: values.backend,
     }),
   );
 }
@@ -299,7 +321,7 @@ export async function cmdAnalyze(
   const [file, ...more] = files;
   if (!file) {
     fail(
-      "Usage: multimodal-mcp analyze <file|url>... [--prompt p] [--model m] [--backend b]",
+      "Usage: multimodal-mcp analyze <file|url>... [--prompt p] [--model m] [--provider p]",
     );
   }
   const input = more.length > 0 ? files : file;
@@ -307,7 +329,7 @@ export async function cmdAnalyze(
     prompt: values.prompt,
     model: values.model,
     provider: values.provider,
-    backend: asBackend(values.backend),
+    backend: values.backend,
   };
   if (detectMime(file, "image")) {
     emit(await handleAnalyzeImage({ image: input, ...common }));
@@ -329,7 +351,7 @@ async function cmdGenerate(prompt: string, values: Values): Promise<void> {
     prompt,
     model: values.model,
     provider: values.provider,
-    backend: asBackend(values.backend),
+    backend: values.backend,
     output_dir: values.out,
     input_images: values.ref,
     aspect_ratio: values.aspect,
@@ -350,7 +372,7 @@ async function cmdVideo(prompt: string, values: Values): Promise<void> {
     prompt,
     model: values.model,
     provider: values.provider,
-    backend: asBackend(values.backend),
+    backend: values.backend,
     output_dir: values.out,
     input_images: values.ref,
     duration_sec: duration,
@@ -446,7 +468,7 @@ const MCP_ADD_HINT =
   "claude mcp add --scope user multimodal -- npx -y @ajmalaksar/multimodal-mcp serve";
 
 async function cmdSetup(): Promise<void> {
-  const ok = await verifyBackend(await askForCredentials(true));
+  const ok = await verifyProvider(await askForCredentials(true));
   console.log(
     `\nRegister the MCP server with your agent (e.g. Claude Code):\n  ${MCP_ADD_HINT}`,
   );
@@ -458,7 +480,7 @@ async function cmdSetup(): Promise<void> {
 }
 
 async function cmdDoctor(values: Values): Promise<void> {
-  const backend = asBackend(values.backend) ?? defaultBackend();
+  const provider = values.provider ?? values.backend ?? defaultProviderId();
   const stored = safeLoad();
   const source = (key: keyof Credentials): string =>
     process.env[key] ? "env" : stored[key] ? "stored" : "none";
@@ -466,13 +488,14 @@ async function cmdDoctor(values: Values): Promise<void> {
   const budget = dailyBudgetUsd();
   console.log("multimodal-mcp doctor");
   console.log(`  config dir:      ${configDir()}`);
-  console.log(`  default backend: ${defaultBackend()}`);
+  console.log(`  provider:        ${defaultProviderId()}`);
   console.log(`  gemini key:      ${source("GEMINI_API_KEY")}`);
   console.log(`  openai key:      ${source("OPENAI_API_KEY")}`);
+  console.log(`  openrouter key:  ${source("OPENROUTER_API_KEY")}`);
   console.log(`  vertex project:  ${project ?? "none"}`);
   console.log(`  usage logging:   ${loggingDisabled() ? "off" : "on"}`);
   console.log(`  daily budget:    ${budget != null ? `$${budget}` : "none"}`);
-  await verifyBackend(backend);
+  await verifyProvider(provider);
 }
 
 function parse() {

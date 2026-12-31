@@ -82,7 +82,7 @@ export async function reserve(
 ): Promise<Reservation | { refused: string }> {
   const file = todaysFile();
   const budget = dailyBudgetUsd();
-  if (budget === undefined) {
+  if (budget === undefined || estimate === 0) {
     return {
       async settle(costUsd) {
         if (!costUsd || loggingDisabled()) return;
