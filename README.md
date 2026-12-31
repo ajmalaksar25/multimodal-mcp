@@ -140,7 +140,7 @@ multimodal-mcp login | logout   # manage stored credentials
 | `analyze_audio` | Transcribe or analyze audio (mp3, ogg, opus, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline; larger ones go through the Gemini Files API, which Vertex AI doesn't have, and are deleted from it after the answer. Override the default transcription prompt as needed. |
 | `analyze_image` | Describe or analyze images (jpg, png, webp, gif, heic, heif). Default prompt is a thorough description; override for OCR, design critique, screenshot debugging, chart reading, etc. |
 | `analyze_video` | Describe or analyze video (mp4, mov, webm, mpeg, avi, wmv, flv, 3gp), with a 15-min processing-poll timeout. Default prompt is a scene-by-scene description with `[MM:SS]` timestamps + summary. |
-| `generate_image` | Generate or edit images with Gemini (Nano Banana) or OpenAI (GPT Image). Text-to-image by default; pass `input_images` for image-to-image editing/composition. Gemini takes `aspect_ratio` / `image_size` (best on the Pro models); OpenAI takes `size`, `n`, `quality`, `background` and `output_format`. Cheap default `gemini-3.1-flash-lite-image`: it makes 1K images and, on Vertex AI, needs the `global` location. Paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
+| `generate_image` | Generate or edit images with Gemini (Nano Banana) or OpenAI (GPT Image). Text-to-image by default; pass `input_images` for image-to-image editing/composition. Gemini takes `aspect_ratio` / `image_size` (best on the Pro models); OpenAI takes `size`, `n`, `quality`, `background` and `output_format`. `preview: true` also returns a small copy of the picture, for agents that can see images. Cheap default `gemini-3.1-flash-lite-image`: it makes 1K images and, on Vertex AI, needs the `global` location. Paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
 | `generate_video` | Generate a video from a prompt and optional images, with Gemini Omni (AI Studio) or Veo (Vertex AI). The call lasts until the video is ready (30 seconds to several minutes). Always paid, so it needs `confirm_paid: true`. Saves to `~/.multimodal-mcp/videos/` (or `output_dir`). |
 | `get_usage_stats` | Summarize locally-logged usage — call counts, token totals, and estimated cost (paid-tier rates) grouped by model, tool, and backend. Optional `since` / `until` ISO date filters. Reads `~/.multimodal-mcp/usage.jsonl`. |
 
@@ -165,6 +165,8 @@ Local files share the 18 MB inline allowance; the rest go through the Files API 
 ### Cost of each call
 
 The generate and analyze tools return `cost_usd` and the token counts in `structuredContent`, plus a second content block such as `cost_usd: 0.000442 (1000 input + 100 output tokens)`; the answer stays in the first block. The CLI prints the answer to stdout and the cost line to stderr. It is computed from the token counts the API returns and the price tables in [`src/providers/google.ts`](./src/providers/google.ts) and [`openai.ts`](./src/providers/openai.ts) (paid Standard tier list prices; on the free tier you pay nothing). When a model or price isn't in the table, `cost_usd` is left out and `cost_note` says the price is unknown.
+
+While a slow call runs, such as a video, the server sends a progress update every 10 seconds to apps that ask for them, so they don't give up on it.
 
 Every model-invoking tool also accepts a `provider` arg (`gemini`, `vertex` or `openai`; `backend` is its older name), and logs one usage record per call (see [Usage analytics](#usage-analytics)). Overloads (`503` / `429`) are retried automatically with exponential backoff, except for Gemini Omni video, where a retry could be billed twice.
 
@@ -194,6 +196,8 @@ multimodal-mcp stats --by-day                  # add a per-day breakdown
 multimodal-mcp stats --since 2026-06-01 --json
 multimodal-mcp dashboard --open                # live web UI (localhost, auto-refreshes)
 ```
+
+![The usage dashboard, with sample data: calls, tokens and estimated cost by day and by model](https://raw.githubusercontent.com/ajmalaksar25/multimodal-mcp/main/docs/dashboard.png)
 
 `dashboard` serves a single self-contained page (no framework/build/CDN — just `node:http`) on `127.0.0.1` that visualizes the same data over time; it stays up until Ctrl+C. It answers only when opened as `127.0.0.1` or `localhost`.
 
@@ -234,7 +238,8 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | M1a | `analyze_audio` (inline + Files API for large files) | ✓ |
 | M1b | `analyze_image` (inline + Files API for large files) | ✓ |
 | M1c | `analyze_video` (sync, short clips, Files API for long ones) | ✓ |
-| M2 | Async job runner + long video | |
+| M2 | Progress updates for slow calls | ✓ |
+| M2+ | Background jobs, once MCP's own standard for them (tasks) is stable | |
 | M3 | `generate_image` (Nano Banana family) + paid-gating | ✓ |
 | M3+ | image-to-image / reference (`input_images`), aspect ratio & size | ✓ |
 | M3+ | `generate_video` (Gemini Omni, Veo) | ✓ |
@@ -244,7 +249,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | M5+ | OpenRouter as a provider | |
 | M6− | Usage logging + `stats` CLI / `get_usage_stats` tool + budget guard + web `dashboard` | ✓ |
 | M6 | Ink TUI (`config`, `models`, `jobs`, `usage`) | |
-| M7 | Public release (npm) | ✓ |
+| M7 | Public release (npm, MCP Registry) | ✓ |
 
 ## Development
 
