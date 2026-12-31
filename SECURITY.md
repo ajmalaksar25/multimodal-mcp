@@ -16,21 +16,14 @@ The server runs on your computer with your rights. It treats the arguments of a
 tool call as untrusted, because an agent can be talked into them by the content
 it reads. Your settings and the files in its own folder are trusted.
 
-- **Files that are sent.** The analyze tools and `input_images` send a local file
-  only if it is a regular file whose first bytes are those of a supported image,
-  audio or video format. This is a check of the format, not of what a picture or
-  recording shows: any such file your user can read can be sent, unless you limit
-  the folders with `MULTIMODAL_MCP_ALLOWED_DIRS`.
-- **Files that are written.** Generated files get a new name in `output_dir`, and
-  never replace a file. `MULTIMODAL_MCP_ALLOWED_DIRS` limits that folder too.
-- **Network shares.** On Windows a path such as `\\host\share` is refused unless
-  it is in an allowed folder. A link on your disk that points to a share is
-  still followed.
-- **Other programs.** The folder check is not a sandbox. A program that swaps
-  folders for links while a call is checked may get past it.
-- **Spend.** `DAILY_BUDGET_USD` works on estimates at list prices, and a call that
-  starts under the budget can end above it. A failed call counts at its estimate
-  if the provider may have billed it. Set a limit at the provider as well.
+- **Files.** [Which files the tools can reach](README.md#which-files-the-tools-can-reach)
+  says what they may read and write. Files are checked for their format, not for
+  what they show: a private photo can be sent unless you limit the folders.
+- **Links and other programs.** The folder limit is not a sandbox. A program that
+  swaps folders for links during the check may get past it. Without a limit, a
+  link on your disk that points to a network share is followed.
+- **Spend.** `DAILY_BUDGET_USD` works on estimates, so set a limit at the provider
+  too. See [Usage analytics](README.md#usage-analytics).
 - **Stored keys.** Without a passphrase they are safe from leaks by commit or sync,
   not from someone who can read your home folder. See
   [Credentials](README.md#credentials).

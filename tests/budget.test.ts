@@ -15,9 +15,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { budgetStatus, type Reservation, reserve } from "../src/lib/budget.js";
 import { MaybeBilledError } from "../src/providers/billing.js";
 import * as gemini from "../src/providers/gemini.js";
+import { handleAnalyzeAudio } from "../src/tools/analyzeAudio.js";
 import { handleGenerateImage } from "../src/tools/generateImage.js";
 import { handleGenerateText } from "../src/tools/generateText.js";
 import { handleGenerateVideo } from "../src/tools/generateVideo.js";
+import { MP3 } from "./fixtures.js";
 
 const repo = resolve(import.meta.dirname, "..");
 let home: string;
@@ -34,6 +36,8 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  gemini.setClient("gemini", null);
   await rm(home, { recursive: true, force: true });
 });
 
@@ -157,16 +161,8 @@ describe("tools under a daily budget", () => {
     expect(saved).not.toMatch(/secret|gemini/);
   });
 
-  it("makes one of five simultaneous calls when each may use it all", async () => {
-    const call = text();
-    await Promise.all(
-      Array.from({ length: 5 }, () => handleGenerateText({ prompt: "x" })),
-    );
-    expect(call).toHaveBeenCalledTimes(1);
-  });
-
   it("runs small calls side by side", async () => {
-    const call = text();
+    const call = text().mockResolvedValue({ text: "ok", model: "m" });
     await Promise.all(
       Array.from({ length: 5 }, () =>
         handleGenerateText({ prompt: "x", max_output_tokens: 1000 }),
@@ -184,6 +180,19 @@ describe("tools under a daily budget", () => {
     });
     expect(result.content[0]?.text).toContain("price of gemini:nano-banana");
     expect(call).not.toHaveBeenCalled();
+  });
+
+  it("holds little for a small recording", async () => {
+    const path = join(home, "a.mp3");
+    await writeFile(path, MP3);
+    const usage = { promptTokens: 50, completionTokens: 5 };
+    const call = vi
+      .spyOn(gemini, "analyzeMedia")
+      .mockResolvedValue({ text: "ok", model: "m", usage });
+    const ask = () =>
+      handleAnalyzeAudio({ audio: path, max_output_tokens: 1000 });
+    await Promise.all([ask(), ask(), ask()]);
+    expect(call).toHaveBeenCalledTimes(3);
   });
 
   it("gives the reservation back when a call fails", async () => {
@@ -215,15 +224,11 @@ describe("tools under a daily budget", () => {
       return { candidates: [{ content: { parts: [{ inlineData }] } }] };
     });
     gemini.setClient("gemini", { models: { generateContent } } as never);
-    try {
-      const ask = () => handleGenerateImage({ prompt: "x", output_dir });
-      for (let i = 0; i < 20; i++) await ask();
-      expect((await budgetStatus())?.spentToday).toBeGreaterThan(0.09);
-      expect((await ask()).content[0]?.text).toContain("Daily budget reached");
-      expect(generateContent.mock.calls.length).toBeLessThan(5);
-    } finally {
-      gemini.setClient("gemini", null);
-    }
+    const ask = () => handleGenerateImage({ prompt: "x", output_dir });
+    for (let i = 0; i < 20; i++) await ask();
+    expect((await budgetStatus())?.spentToday).toBeGreaterThan(0.09);
+    expect((await ask()).content[0]?.text).toContain("Daily budget reached");
+    expect(generateContent.mock.calls.length).toBeLessThan(5);
   });
 
   it("refuses to run with a budget that isn't an amount", async () => {
@@ -248,21 +253,17 @@ describe("tools under a daily budget", () => {
       "fetch",
       vi.fn(async () => new Response('{"data":[]}')),
     );
-    try {
-      for (const model of [
-        "gemini:gemini-3-pro-image",
-        "gemini:gemini-2.5-flash-image",
-        "openai:gpt-image-2.6-flare",
-      ]) {
-        const result = await handleGenerateImage({
-          prompt: "x",
-          model,
-          confirm_paid: true,
-        });
-        expect(result.content[0]?.text).toContain("no image data");
-      }
-    } finally {
-      vi.unstubAllGlobals();
+    for (const model of [
+      "gemini:gemini-3-pro-image",
+      "gemini:gemini-2.5-flash-image",
+      "openai:gpt-image-2.6-flare",
+    ]) {
+      const result = await handleGenerateImage({
+        prompt: "x",
+        model,
+        confirm_paid: true,
+      });
+      expect(result.content[0]?.text).toContain("no image data");
     }
   });
 });

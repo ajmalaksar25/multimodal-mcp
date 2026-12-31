@@ -437,6 +437,12 @@ export async function cmdStats(values: Values): Promise<void> {
     console.log(JSON.stringify(summary, null, 2));
     return;
   }
+  const status = await budgetStatus();
+  if (status) {
+    console.log(
+      `Daily budget: ${fmtUsd(status.budget)} — ~${fmtUsd(status.spentToday)} spent today (UTC)`,
+    );
+  }
   if (summary.totalCalls === 0) {
     console.log("No usage logged yet.");
     return;
@@ -452,12 +458,6 @@ export async function cmdStats(values: Values): Promise<void> {
   );
   if (summary.callsWithoutCost > 0) {
     console.log(`(${summary.callsWithoutCost} call(s) have no price data)`);
-  }
-  const status = await budgetStatus();
-  if (status) {
-    console.log(
-      `Daily budget: ${fmtUsd(status.budget)} — ~${fmtUsd(status.spentToday)} spent today (UTC)`,
-    );
   }
   printGroup("By model", summary.byModel, true);
   printGroup("By tool", summary.byTool, false);

@@ -133,13 +133,8 @@ export async function reserve(
   };
 }
 
-export interface BudgetStatus {
-  budget: number;
-  spentToday: number;
-}
-
 // Null when no DAILY_BUDGET_USD is set.
-export async function budgetStatus(): Promise<BudgetStatus | null> {
+export async function budgetStatus() {
   const budget = dailyBudgetUsd();
   if (budget === undefined) return null;
   return { budget, spentToday: total(await readLedger(todaysFile())) };

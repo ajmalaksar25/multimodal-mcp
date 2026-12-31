@@ -220,7 +220,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | `MULTIMODAL_GOOGLE_BACKEND` | both | Default backend: `gemini` (default) or `vertex` |
 | `MULTIMODAL_MCP_PASSPHRASE` | both | Passphrase to encrypt/decrypt the stored credentials (optional) |
 | `MULTIMODAL_MCP_HOME` | both | Config dir for credentials, model lists and usage log (default `~/.multimodal-mcp`) |
-| `MULTIMODAL_MCP_OUTPUT_DIR` | — | Root for generated images (default `~/.multimodal-mcp`) |
+| `MULTIMODAL_MCP_OUTPUT_DIR` | — | Root for generated images and videos (default `~/.multimodal-mcp`) |
 | `MULTIMODAL_MCP_ALLOWED_DIRS` | — | Folders the tools may read from and write to (default: any local path). See [Which files the tools can reach](#which-files-the-tools-can-reach) |
 | `MULTIMODAL_MCP_NO_USAGE_LOG` | — | Set to `1` to disable local usage logging |
 | `DAILY_BUDGET_USD` | — | Refuse model calls once today's estimated spend (UTC) reaches this, and models with no known price |

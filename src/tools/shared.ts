@@ -62,7 +62,8 @@ export function assertCapability(
 export const PLANNED = {
   outputTokens: 65_536, // the most Gemini models return, thinking included
   imageTokens: 10_000, // per image, read or made
-  mediaTokens: 1_000_000, // audio and video of unknown length
+  mediaTokens: 1_000_000, // audio and video of unknown length...
+  bytesPerMediaToken: 10, // ...or fewer for a small file
   videoSeconds: 15,
   videoTokensPerSecond: 6_000, // Gemini Omni at 720p
 };
@@ -324,11 +325,14 @@ export async function runMediaAnalysis(
     const prompt = args.prompt ?? spec.defaultPrompt;
     const reservation = await reserveBudget(selected, {
       promptTokens: media.reduce(
-        (sum, { mimeType }) =>
+        (sum, { mimeType, data }) =>
           sum +
           (mediaKind(mimeType) === "image"
             ? PLANNED.imageTokens
-            : PLANNED.mediaTokens),
+            : Math.min(
+                PLANNED.mediaTokens,
+                (data?.size ?? Infinity) / PLANNED.bytesPerMediaToken,
+              )),
         textTokens(prompt),
       ),
       completionTokens: args.max_output_tokens ?? PLANNED.outputTokens,

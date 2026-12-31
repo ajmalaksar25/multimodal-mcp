@@ -18,7 +18,7 @@ function kindsOf(head: string): MediaKind[] {
     if (at(8, "AVI ")) return ["video"];
   }
   if (at(0, "\0") && at(4, "ftyp")) {
-    const isImage = at(8, "hei", "hev", "mif1", "msf1", "avif", "avis");
+    const isImage = at(8, "hei", "hev", "mif", "miaf", "msf1", "avif", "avis");
     return isImage ? ["image"] : ["audio", "video"];
   }
   if (at(0, "fLaC") || (at(0, "FORM") && at(8, "AIFF", "AIFC"))) {
@@ -30,11 +30,12 @@ function kindsOf(head: string): MediaKind[] {
   if (at(0, "OggS", "\x1a\x45\xdf\xa3", "\x30\x26\xb2\x75\x8e\x66\xcf\x11")) {
     return ["audio", "video"];
   }
-  // MOV without ftyp, which starts with a size, not text. Then FLV and MPEG.
+  // MOV and M4A without ftyp, which start with a size, not text.
   const isText = /^[\t\n\r -~]{4}/.test(head);
   if (!isText && at(4, "moov", "mdat", "wide", "free", "skip")) {
-    return ["video"];
+    return ["audio", "video"];
   }
+  // FLV and MPEG.
   if (at(0, "FLV\x01", "\0\0\x01\xb3", "\0\0\x01\xba")) return ["video"];
   return [];
 }
