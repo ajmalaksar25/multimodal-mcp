@@ -1,3 +1,5 @@
+import { errorMessage } from "../lib/errors.js";
+
 // Thrown when a call fails after the provider took the job, so it may be billed.
 export class MaybeBilledError extends Error {}
 
@@ -11,10 +13,7 @@ export async function maybeBilled<T>(
     return await work;
   } catch (error) {
     if (!when(error)) throw error;
-    throw new MaybeBilledError(
-      error instanceof Error ? error.message : String(error),
-      { cause: error },
-    );
+    throw new MaybeBilledError(errorMessage(error), { cause: error });
   }
 }
 

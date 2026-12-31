@@ -1,7 +1,47 @@
 import { openAsBlob } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
+import { extensionOf, isYouTubeUrl } from "./paths.js";
 
 export type MediaKind = "image" | "audio" | "video";
+
+const MIME_TYPES: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".heic": "image/heic",
+  ".heif": "image/heif",
+  ".mp3": "audio/mpeg",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".wav": "audio/wav",
+  ".flac": "audio/flac",
+  ".aiff": "audio/aiff",
+  ".aif": "audio/aiff",
+  ".aac": "audio/aac",
+  ".m4a": "audio/mp4",
+  ".mp4": "video/mp4",
+  ".mpeg": "video/mpeg",
+  ".mpg": "video/mpeg",
+  ".mov": "video/quicktime",
+  ".avi": "video/x-msvideo",
+  ".flv": "video/x-flv",
+  ".webm": "video/webm",
+  ".wmv": "video/x-ms-wmv",
+  ".3gp": "video/3gpp",
+  ".3gpp": "video/3gpp",
+};
+
+// The mime type a path or URL of this kind has by its extension, or null.
+export function detectMime(input: string, kind: MediaKind): string | null {
+  // Gemini takes a YouTube link as a video part.
+  const type = isYouTubeUrl(input)
+    ? "video/mp4"
+    : MIME_TYPES[extensionOf(input)];
+  return type?.startsWith(kind) ? type : null;
+}
 
 // What a file holds, by its first bytes (as latin1 text). MP4 and its
 // relatives, WebM, Ogg and WMV use one signature for sound and video.
@@ -67,8 +107,9 @@ export function mediaKind(mimeType: string): MediaKind | null {
   return (kind?.toLowerCase() as MediaKind | undefined) ?? null;
 }
 
-// Larger files stay on disk, as they are uploaded in parts.
-const IN_MEMORY_BYTES = 20 * 1024 * 1024;
+// The Gemini API takes ~20 MB in a request, the prompt included. What is larger is
+// uploaded in parts.
+export const INLINE_BYTES = 18 * 1024 * 1024;
 
 // Opens a file to send. Refuses one that doesn't start like the media it is said
 // to be, so a wrong path or mime type can't send some other file to a provider.
@@ -79,7 +120,7 @@ export async function openMedia(
 ): Promise<Blob> {
   const { size } = await stat(filePath);
   const data =
-    size > IN_MEMORY_BYTES
+    size > INLINE_BYTES
       ? await openAsBlob(filePath)
       : new Blob([await readFile(filePath)]);
   const head = Buffer.from(await data.slice(0, 16).arrayBuffer());

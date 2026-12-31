@@ -2,7 +2,6 @@
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
-import { detectAudioMimeType } from "./lib/audio.js";
 import { budgetStatus } from "./lib/budget.js";
 import {
   type Credentials,
@@ -14,7 +13,8 @@ import {
 } from "./lib/credentials.js";
 import { startDashboard } from "./lib/dashboard.js";
 import { dailyBudgetUsd } from "./lib/env.js";
-import { detectImageMimeType } from "./lib/image.js";
+import { errorMessage } from "./lib/errors.js";
+import { detectMime } from "./lib/media.js";
 import { openBrowser } from "./lib/open.js";
 import { isEntryPoint } from "./lib/paths.js";
 import {
@@ -23,7 +23,6 @@ import {
   loggingDisabled,
   readUsage,
 } from "./lib/usage.js";
-import { detectVideoMimeType } from "./lib/video.js";
 import {
   type Capability,
   listModels,
@@ -43,7 +42,7 @@ import { handleGenerateImage } from "./tools/generateImage.js";
 import { handleGenerateText } from "./tools/generateText.js";
 import { handleGenerateVideo } from "./tools/generateVideo.js";
 
-const HELP = `multimodal-mcp — Google multimodal models for agents and the terminal
+const HELP = `multimodal-mcp — Gemini, Vertex AI and OpenAI models for agents and the terminal
 
 Usage:
   multimodal-mcp <command> [options]
@@ -82,7 +81,6 @@ Set DAILY_BUDGET_USD to refuse model calls once today's estimated spend reaches 
 
 interface CliResult {
   content?: Array<{ type: string; text: string }>;
-  structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }
 
@@ -112,10 +110,6 @@ export function asBackend(value: string | undefined): Backend | undefined {
   if (value === undefined) return undefined;
   if (value === "gemini" || value === "vertex") return value;
   fail(`Invalid --backend: ${value}. Use "gemini" or "vertex".`);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function safeLoad(): Credentials {
@@ -302,12 +296,12 @@ async function cmdText(prompt: string, values: Values): Promise<void> {
   if (!prompt)
     fail("Usage: multimodal-mcp text <prompt> [--model m] [--backend b]");
   emit(
-    (await handleGenerateText({
+    await handleGenerateText({
       prompt,
       model: values.model,
       provider: values.provider,
       backend: asBackend(values.backend),
-    })) as CliResult,
+    }),
   );
 }
 
@@ -329,34 +323,23 @@ export async function cmdAnalyze(
     provider: values.provider,
     backend: asBackend(values.backend),
   };
-  let result: CliResult;
-  if (detectImageMimeType(file)) {
-    result = (await handleAnalyzeImage({
-      image: input,
-      ...common,
-    })) as CliResult;
-  } else if (detectAudioMimeType(file)) {
-    result = (await handleAnalyzeAudio({
-      audio: input,
-      ...common,
-    })) as CliResult;
-  } else if (detectVideoMimeType(file)) {
-    result = (await handleAnalyzeVideo({
-      video: input,
-      ...common,
-    })) as CliResult;
+  if (detectMime(file, "image")) {
+    emit(await handleAnalyzeImage({ image: input, ...common }));
+  } else if (detectMime(file, "audio")) {
+    emit(await handleAnalyzeAudio({ audio: input, ...common }));
+  } else if (detectMime(file, "video")) {
+    emit(await handleAnalyzeVideo({ video: input, ...common }));
   } else {
     fail(
       `Unsupported file type by extension: ${file}. Supported: image, audio, or video. Use the MCP tools with mime_type to override.`,
     );
   }
-  emit(result);
 }
 
 async function cmdGenerate(prompt: string, values: Values): Promise<void> {
   if (!prompt)
     fail("Usage: multimodal-mcp generate <prompt> [--ref path]... [options]");
-  const result = (await handleGenerateImage({
+  const result = await handleGenerateImage({
     prompt,
     model: values.model,
     provider: values.provider,
@@ -366,7 +349,7 @@ async function cmdGenerate(prompt: string, values: Values): Promise<void> {
     aspect_ratio: values.aspect,
     image_size: values.size,
     confirm_paid: values["confirm-paid"] ? true : undefined,
-  })) as CliResult;
+  });
   emit(result);
 }
 
@@ -377,7 +360,7 @@ async function cmdVideo(prompt: string, values: Values): Promise<void> {
   if (duration !== undefined && !Number.isFinite(duration)) {
     fail(`Invalid --duration: ${values.duration}`);
   }
-  const result = (await handleGenerateVideo({
+  const result = await handleGenerateVideo({
     prompt,
     model: values.model,
     provider: values.provider,
@@ -390,7 +373,7 @@ async function cmdVideo(prompt: string, values: Values): Promise<void> {
     negative_prompt: values.negative,
     generate_audio: values.audio ? true : undefined,
     confirm_paid: values["confirm-paid"] ? true : undefined,
-  })) as CliResult;
+  });
   emit(result);
 }
 
@@ -494,23 +477,15 @@ async function cmdSetup(): Promise<void> {
 async function cmdDoctor(values: Values): Promise<void> {
   const backend = asBackend(values.backend) ?? defaultBackend();
   const stored = safeLoad();
-  const geminiSrc = process.env.GEMINI_API_KEY
-    ? "env"
-    : stored.GEMINI_API_KEY
-      ? "stored"
-      : "none";
-  const openaiSrc = process.env.OPENAI_API_KEY
-    ? "env"
-    : stored.OPENAI_API_KEY
-      ? "stored"
-      : "none";
+  const source = (key: keyof Credentials): string =>
+    process.env[key] ? "env" : stored[key] ? "stored" : "none";
   const project = process.env.GCP_PROJECT_ID || stored.GCP_PROJECT_ID;
   const budget = dailyBudgetUsd();
   console.log("multimodal-mcp doctor");
   console.log(`  config dir:      ${configDir()}`);
   console.log(`  default backend: ${defaultBackend()}`);
-  console.log(`  gemini key:      ${geminiSrc}`);
-  console.log(`  openai key:      ${openaiSrc}`);
+  console.log(`  gemini key:      ${source("GEMINI_API_KEY")}`);
+  console.log(`  openai key:      ${source("OPENAI_API_KEY")}`);
   console.log(`  vertex project:  ${project ?? "none"}`);
   console.log(`  usage logging:   ${loggingDisabled() ? "off" : "on"}`);
   console.log(`  daily budget:    ${budget != null ? `$${budget}` : "none"}`);
@@ -605,7 +580,7 @@ async function main(): Promise<void> {
 if (isEntryPoint(import.meta.url)) {
   main().catch((err) => {
     if (err instanceof CliExit) return; // message already printed, exitCode set
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(errorMessage(err));
     process.exitCode = 1;
   });
 }

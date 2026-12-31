@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { errorMessage } from "../lib/errors.js";
 import { callModel } from "../models/registry.js";
 import {
   backendInput,
@@ -106,8 +107,6 @@ export async function handleGenerateText(args: GenerateTextArgs) {
       structuredContent: output,
     };
   } catch (error) {
-    return errorResult(
-      `generate_text failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    return errorResult(`generate_text failed: ${errorMessage(error)}`);
   }
 }

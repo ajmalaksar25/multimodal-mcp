@@ -3,6 +3,7 @@ import { appendFile, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { configDir } from "./credentials.js";
 import { dailyBudgetUsd } from "./env.js";
+import { errorMessage } from "./errors.js";
 import { loggingDisabled } from "./usage.js";
 
 // Today's spend (UTC), shared by every process that uses this home folder. The
@@ -113,7 +114,7 @@ export async function reserve(
     ledger = await readLedger(file);
   } catch (error) {
     return {
-      refused: `DAILY_BUDGET_USD is set but today's spend can't be tracked: ${error instanceof Error ? error.message : String(error)}`,
+      refused: `DAILY_BUDGET_USD is set but today's spend can't be tracked: ${errorMessage(error)}`,
     };
   }
   if (!ledger.holds.has(id)) {

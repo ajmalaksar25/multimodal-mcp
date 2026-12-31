@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { errorMessage } from "../lib/errors.js";
 import {
   extensionFromMime,
   resolveOutputDir,
@@ -16,6 +17,7 @@ import {
   reserveBudget,
   resolveSelection,
   runReserved,
+  savedFiles,
   textTokens,
   usageOutput,
 } from "./shared.js";
@@ -236,18 +238,11 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       return { ...failed, content: [...failed.content, cost.block] };
     }
 
-    const summary =
-      result.files.length === 1
-        ? `Generated 1 image: ${result.files[0]?.path}`
-        : `Generated ${result.files.length} images:\n${result.files
-            .map((f, i) => `  ${i + 1}. ${f.path}`)
-            .join("\n")}`;
-
     return {
       content: [
         {
           type: "text" as const,
-          text: result.text ? `${summary}\n\n${result.text}` : summary,
+          text: savedFiles("image", result.files, result.text),
         },
         cost.block,
       ],
@@ -261,8 +256,6 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       },
     };
   } catch (error) {
-    return errorResult(
-      `generate_image failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    return errorResult(`generate_image failed: ${errorMessage(error)}`);
   }
 }

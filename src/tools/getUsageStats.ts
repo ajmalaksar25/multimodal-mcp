@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { errorMessage } from "../lib/errors.js";
 import { aggregate, readUsage } from "../lib/usage.js";
 import { errorResult } from "./shared.js";
 
@@ -64,8 +65,6 @@ export async function handleGetUsageStats(args: GetUsageStatsArgs) {
       structuredContent: summary,
     };
   } catch (error) {
-    return errorResult(
-      `get_usage_stats failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    return errorResult(`get_usage_stats failed: ${errorMessage(error)}`);
   }
 }

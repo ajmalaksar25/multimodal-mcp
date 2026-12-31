@@ -27,7 +27,7 @@ export interface AnalyzeMediaOptions extends MediaInput {
   maxOutputTokens?: number;
 }
 
-export interface ImageBytes {
+interface ImageBytes {
   data: string; // base64
   mimeType: string;
 }

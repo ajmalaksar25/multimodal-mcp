@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { errorMessage } from "../lib/errors.js";
 import {
   extensionFromMime,
   resolveOutputDir,
@@ -16,6 +17,7 @@ import {
   reserveBudget,
   resolveSelection,
   runReserved,
+  savedFiles,
   textTokens,
   videoUsageOutput,
 } from "./shared.js";
@@ -209,18 +211,11 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       return { ...failed, content: [...failed.content, cost.block] };
     }
 
-    const summary =
-      result.files.length === 1
-        ? `Generated 1 video: ${result.files[0]?.path}`
-        : `Generated ${result.files.length} videos:\n${result.files
-            .map((f, i) => `  ${i + 1}. ${f.path}`)
-            .join("\n")}`;
-
     return {
       content: [
         {
           type: "text" as const,
-          text: result.text ? `${summary}\n\n${result.text}` : summary,
+          text: savedFiles("video", result.files, result.text),
         },
         cost.block,
       ],
@@ -234,8 +229,6 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       },
     };
   } catch (error) {
-    return errorResult(
-      `generate_video failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    return errorResult(`generate_video failed: ${errorMessage(error)}`);
   }
 }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { errorMessage } from "../lib/errors.js";
 import {
   type Capability,
   defaultFor,
@@ -115,9 +116,7 @@ export async function handleListModels(args: ListModelsArgs) {
       structuredContent: output,
     };
   } catch (error) {
-    return errorResult(
-      `list_models failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    return errorResult(`list_models failed: ${errorMessage(error)}`);
   }
 }
 

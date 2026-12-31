@@ -9,6 +9,7 @@ import {
   requireVertexConfig,
   vertexConfigured,
 } from "../lib/env.js";
+import { errorMessage } from "../lib/errors.js";
 import { defaultBackend } from "../providers/gemini.js";
 import { GoogleProvider } from "../providers/google.js";
 import { OpenAIProvider } from "../providers/openai.js";
@@ -329,11 +330,11 @@ export async function selectModel(
       providers[0] ??
       providerInstance(defaultProviderId()));
   if (!preferred) {
-    return args.provider
-      ? {
-          error: `Unknown provider "${args.provider}". Known providers: ${knownProviderIds().join(", ")}.`,
-        }
-      : { error: noProvidersError() };
+    return {
+      error: args.provider
+        ? unknownProviderError(args.provider)
+        : noProvidersError(),
+    };
   }
   for (const p of [
     preferred,
@@ -374,34 +375,15 @@ async function selectNamed(
   providerArg: string | undefined,
   providers: Provider[],
 ): Promise<Selection | { error: string }> {
-  const { providerId, nativeId } = splitQualified(modelArg);
-
-  // Provider-qualified → deterministic route (works even if not the default).
+  // The provider in the id wins over the argument.
+  const { providerId = providerArg, nativeId } = splitQualified(modelArg);
   if (providerId) {
     const p =
       providers.find((x) => x.id === providerId) ??
       providerInstance(providerId);
-    if (!p) {
-      return {
-        error: `Unknown provider "${providerId}" in model id "${modelArg}". Known providers: ${knownProviderIds().join(", ")}.`,
-      };
-    }
+    if (!p) return { error: unknownProviderError(providerId) };
     const [listed] = await lookUp([p], nativeId);
     return listed ?? { provider: p, model: unlistedModel(p, nativeId) };
-  }
-
-  // Unqualified + explicit provider arg → scope to that provider.
-  if (providerArg) {
-    const p =
-      providers.find((x) => x.id === providerArg) ??
-      providerInstance(providerArg);
-    if (!p) {
-      return {
-        error: `Unknown provider "${providerArg}". Known providers: ${knownProviderIds().join(", ")}.`,
-      };
-    }
-    const [listed] = await lookUp([p], modelArg);
-    return listed ?? { provider: p, model: unlistedModel(p, modelArg) };
   }
 
   if (providers.length === 0) return { error: noProvidersError() };
@@ -435,7 +417,7 @@ export async function callModel<T>(
   try {
     return await call();
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errorMessage(error);
     const missing =
       (error as { status?: unknown } | null)?.status === 404 ||
       /\b404\b|NOT_FOUND|model_not_found|no longer available|shut down/i.test(
@@ -454,6 +436,10 @@ export async function callModel<T>(
 
 function providerList(providers: Provider[]): string {
   return providers.length > 0 ? providers.map((p) => p.id).join(", ") : "none";
+}
+
+function unknownProviderError(id: string): string {
+  return `Unknown provider "${id}". Known providers: ${knownProviderIds().join(", ")}.`;
 }
 
 function noProvidersError(): string {

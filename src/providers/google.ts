@@ -226,27 +226,7 @@ function inferCapabilities(id: string, displayName?: string): Capability[] {
   if (/\btts\b|-tts(-|$)|text-to-speech|\blyria\b/.test(s)) {
     return ["audio_generation"];
   }
-  if (NOT_FOR_ANSWERS.test(id)) return [];
-  return [
-    "text",
-    "image_understanding",
-    "video_understanding",
-    "audio_understanding",
-  ];
-}
-
-function fromCatalog(entry: CatalogEntry, providerId: string): ProviderModel {
-  return {
-    id: entry.id,
-    provider: providerId,
-    displayName: entry.displayName ?? entry.id,
-    description: entry.description,
-    capabilities:
-      entry.capabilities ?? inferCapabilities(entry.id, entry.displayName),
-    contextWindow: entry.contextWindow,
-    costTier: entry.costTier,
-    price: currentPrice(entry),
-  };
+  return NOT_FOR_ANSWERS.test(id) ? [] : UNDERSTANDING;
 }
 
 // A Google connector. Instantiated once as `gemini` (AI Studio) and once as
@@ -294,7 +274,7 @@ export class GoogleProvider implements Provider {
   }
 
   bundledModels(): ProviderModel[] {
-    return GEMINI_CATALOG.map((e) => fromCatalog(e, this.id));
+    return GEMINI_CATALOG.map((e) => this.describeModel(e));
   }
 
   defaultModel(
@@ -305,10 +285,7 @@ export class GoogleProvider implements Provider {
   }
 
   knownModel(id: string): ProviderModel | undefined {
-    const entry = catalogEntry(id);
-    if (!entry) return undefined;
-    const model = fromCatalog(entry, this.id);
-    return entry.id === id ? model : { ...model, id, displayName: id };
+    return catalogEntry(id) && this.describeModel({ id });
   }
 
   validate(): Promise<void> {

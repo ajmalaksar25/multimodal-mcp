@@ -6,9 +6,9 @@ import type {
   Model,
   Part,
 } from "@google/genai";
-import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
 import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
-import { toBase64 } from "../lib/media.js";
+import { errorMessage } from "../lib/errors.js";
+import { INLINE_BYTES, toBase64 } from "../lib/media.js";
 import { pollUntil } from "../lib/poll.js";
 import { maybeBilled, wasCutOff } from "./billing.js";
 import type {
@@ -155,25 +155,16 @@ async function uploadFile(
 ): Promise<Part> {
   // A Blob, not the path: given a path the SDK puts the file name in an HTTP
   // header, which fails for any name outside Latin-1.
-  let uploaded = await client.files.upload({
-    file,
-    config: { mimeType },
-  });
-  const name = uploaded.name;
-  if (name) uploads.push(name);
-  const start = Date.now();
-  while (uploaded.state === "PROCESSING") {
-    if (Date.now() - start > timeoutMs) {
-      throw new Error(
-        `Files API processing timed out after ${Math.round(timeoutMs / 1000)}s (file: ${name}).`,
-      );
-    }
-    await new Promise((r) => setTimeout(r, 2000));
-    if (!name) {
-      throw new Error("Uploaded file has no name; cannot poll for state.");
-    }
-    uploaded = await withRetry(() => client.files.get({ name }));
-  }
+  let uploaded = await client.files.upload({ file, config: { mimeType } });
+  const { name } = uploaded;
+  if (!name) throw new Error("The uploaded file has no name.");
+  uploads.push(name);
+  uploaded = await pollUntil(
+    uploaded,
+    () => withRetry(() => client.files.get({ name })),
+    ({ state }) => state !== "PROCESSING",
+    { intervalMs: 2000, timeoutMs, label: `Files API processing of ${name}` },
+  );
   if (uploaded.state !== "ACTIVE") {
     throw new Error(
       `Files API upload did not become ACTIVE; final state: ${uploaded.state ?? "unknown"}.`,
@@ -189,7 +180,7 @@ export async function analyzeMedia(
 ): Promise<GenerateResult> {
   const client = await getClient(opts.backend);
   const timeoutMs = opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
-  const threshold = opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES;
+  const threshold = opts.inlineThresholdBytes ?? INLINE_BYTES;
   const uploads: string[] = [];
   try {
     const parts: Part[] = [];
@@ -440,7 +431,7 @@ async function downloadWhenReady(
     await client.files.download({ file: name, downloadPath });
   } catch (error) {
     throw new Error(
-      `The clip was made but not downloaded (Google keeps ${name} for 48 hours): ${error instanceof Error ? error.message : String(error)}`,
+      `The clip was made but not downloaded (Google keeps ${name} for 48 hours): ${errorMessage(error)}`,
       { cause: error },
     );
   }
