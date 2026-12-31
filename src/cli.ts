@@ -76,7 +76,7 @@ Set DAILY_BUDGET_USD to refuse model calls once today's estimated spend reaches 
 `;
 
 interface CliResult {
-  content?: Array<{ type: string; text: string }>;
+  content?: Array<{ type: string; text?: string }>;
   isError?: boolean;
 }
 

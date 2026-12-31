@@ -132,14 +132,17 @@ export function savedFiles(
 export const providerInput = z
   .string()
   .optional()
-  .describe(
-    "Provider to route to: 'gemini' (AI Studio), 'vertex' (Vertex AI), or another connected provider. Defaults to MULTIMODAL_GOOGLE_BACKEND or 'gemini'. Use a provider-qualified model id ('provider:nativeId') to route deterministically.",
-  );
+  .describe("gemini, vertex or openai. Default: the user's setting.");
 
 export const backendInput = z
   .string()
   .optional()
-  .describe("Deprecated alias for `provider`.");
+  .describe("Old name of provider.");
+
+export const modelInput = z
+  .string()
+  .optional()
+  .describe("Model id from list_models. Default: a cheap suitable one.");
 
 export async function resolveSelection(
   args: { model?: string; provider?: string; backend?: string },
@@ -391,7 +394,7 @@ export interface AnalyzeToolSpec {
   supportedHint: string;
   mimeExample: string;
   description: string;
-  promptDescribe: string;
+  defaultTask: string;
   defaultPrompt: string;
 }
 
@@ -405,20 +408,18 @@ export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
       [kind]: z
         .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
         .describe(
-          `Absolute path to a local ${kind} file. Supported: ${spec.supportedHint}. Or an http(s) URL, which the provider fetches (public only). Pass an array to ask one question about several.`,
+          `Absolute path (${spec.supportedHint}) or public http(s) URL. An array asks one question about several.`,
         ),
-      prompt: z.string().optional().describe(spec.promptDescribe),
-      model: z
+      prompt: z
         .string()
         .optional()
-        .describe(
-          `Model id (optionally 'provider:nativeId'). Defaults to a cheap ${kind}-capable model.`,
-        ),
+        .describe(`What to do or answer. Default: ${spec.defaultTask}.`),
+      model: modelInput,
       mime_type: z
         .string()
         .optional()
         .describe(
-          `Override extension-based mime type detection (e.g. '${spec.mimeExample}'). Only image, audio and video types; a local file must hold that kind of data.`,
+          `Only if the extension doesn't tell, e.g. ${spec.mimeExample}.`,
         ),
       temperature: z.number().min(0).max(2).optional(),
       max_output_tokens: z.number().int().positive().optional(),

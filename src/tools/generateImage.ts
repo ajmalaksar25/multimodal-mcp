@@ -5,6 +5,7 @@ import {
   resolveOutputDir,
   timestampedFilename,
 } from "../lib/output.js";
+import { previewOf } from "../lib/preview.js";
 import { callModel, mayBePaid } from "../models/registry.js";
 import {
   AT_MOST,
@@ -13,6 +14,7 @@ import {
   errorResult,
   loadInlineImages,
   maxTextTokens,
+  modelInput,
   providerInput,
   recordCall,
   reserveBudget,
@@ -25,20 +27,16 @@ import {
 export const generateImageConfig = {
   title: "Generate Image",
   description:
-    "Generate or edit images via a provider's multimodal image model (e.g. Gemini's Nano Banana family). Text-to-image by default; pass input_images for image-to-image editing, reference, or composition. Optionally set aspect_ratio and image_size (best on the Pro image models). Saves PNG/JPEG/WebP to disk and returns the paths. Defaults to the cheap gemini-3.1-flash-lite-image (1K images); paid or unverified-cost models require confirm_paid: true.",
+    "Create an image, or edit and combine existing ones, with Gemini (Nano Banana) or OpenAI (GPT Image). Saves the files and returns their paths.",
   inputSchema: {
     prompt: z
       .string()
       .min(1)
-      .describe(
-        "Text prompt describing the image to generate, or the edit to apply when input_images are given. Be specific about subject, composition, style, lighting.",
-      ),
+      .describe("The image to make, or the edit to apply to input_images."),
     input_images: z
       .array(z.string())
       .optional()
-      .describe(
-        "Local image paths (jpg, png, webp, gif, heic, heif) used as references for image-to-image editing or composition. When set, the prompt edits/combines these.",
-      ),
+      .describe("Paths of images to edit, combine or use as reference."),
     aspect_ratio: z
       .enum([
         "1:1",
@@ -53,62 +51,44 @@ export const generateImageConfig = {
         "21:9",
       ])
       .optional()
-      .describe("Output aspect ratio. Best supported on the Pro image models."),
+      .describe("Gemini. Best on Pro models."),
     image_size: z
       .enum(["1K", "2K", "4K"])
       .optional()
-      .describe(
-        "Output resolution. Supported on the Pro image models (e.g. gemini-3-pro-image).",
-      ),
+      .describe("Gemini Pro models."),
     size: z
       .string()
       .optional()
-      .describe(
-        "Pixel dimensions, e.g. '1024x1024', '1536x1024', or 'auto'. Provider-dependent (OpenAI gpt-image).",
-      ),
+      .describe("OpenAI: e.g. 1024x1024, 1536x1024 or auto."),
     n: z
       .number()
       .int()
       .positive()
       .optional()
-      .describe(
-        "Number of images to generate (provider-dependent, e.g. OpenAI).",
-      ),
+      .describe("OpenAI: how many images."),
     quality: z
       .string()
       .optional()
-      .describe(
-        "Quality, e.g. 'low' | 'medium' | 'high' | 'auto' (OpenAI gpt-image).",
-      ),
+      .describe("OpenAI: low, medium, high or auto."),
     background: z
       .string()
       .optional()
-      .describe(
-        "Background, e.g. 'transparent' | 'opaque' | 'auto' (OpenAI gpt-image).",
-      ),
-    output_format: z
-      .string()
-      .optional()
-      .describe(
-        "Output image format, e.g. 'png' | 'jpeg' | 'webp' (OpenAI gpt-image).",
-      ),
-    model: z
-      .string()
-      .optional()
-      .describe(
-        "Model id (optionally 'provider:nativeId'). Defaults to a cheap image model. For others, call list_models with capability 'image_generation'.",
-      ),
+      .describe("OpenAI: transparent, opaque or auto."),
+    output_format: z.string().optional().describe("OpenAI: png, jpeg or webp."),
+    model: modelInput,
     output_dir: z
       .string()
       .optional()
-      .describe(
-        "Directory to save generated images. Defaults to ~/.multimodal-mcp/images (override the root with MULTIMODAL_MCP_OUTPUT_DIR). Relative paths resolve against the server's working directory; prefer an absolute path.",
-      ),
+      .describe("Absolute folder path. Default: ~/.multimodal-mcp/images."),
     confirm_paid: z
       .boolean()
       .optional()
+      .describe("Must be true for a paid model or one with no known price."),
+    preview: z
+      .boolean()
+      .optional()
       .describe(
-        "Required (true) when invoking a model in the 'paid' cost tier or one whose cost can't be verified. Refuses such calls otherwise.",
+        "Also return a small copy of the image, so you can see the result.",
       ),
     temperature: z.number().min(0).max(2).optional(),
     provider: providerInput,
@@ -152,6 +132,7 @@ export interface GenerateImageArgs {
   quality?: string;
   background?: string;
   output_format?: string;
+  preview?: boolean;
 }
 
 export async function handleGenerateImage(args: GenerateImageArgs) {
@@ -239,6 +220,7 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
           text: savedFiles("image", result.files, result.text),
         },
         cost.block,
+        ...(args.preview ? await previews(result.files) : []),
       ],
       structuredContent: {
         files: result.files,
@@ -252,4 +234,29 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
   } catch (error) {
     return errorResult(`generate_image failed: ${errorMessage(error)}`);
   }
+}
+
+async function previews(files: Array<{ path: string; mimeType: string }>) {
+  const [first, ...more] = files;
+  if (!first) return [];
+  // The image is made and paid for, so a failed preview is only a remark.
+  const preview = await previewOf(first.path, first.mimeType).catch(() => null);
+  if (!preview) {
+    return [
+      {
+        type: "text" as const,
+        text: "No preview: the image is too large or unreadable. Open the file to see it.",
+      },
+    ];
+  }
+  const image = {
+    type: "image" as const,
+    data: preview.toString("base64"),
+    mimeType: first.mimeType,
+  };
+  const note = {
+    type: "text" as const,
+    text: `The preview shows image 1 of ${files.length}.`,
+  };
+  return more.length > 0 ? [image, note] : [image];
 }

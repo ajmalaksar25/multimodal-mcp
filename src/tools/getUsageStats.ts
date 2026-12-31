@@ -13,18 +13,10 @@ const groupStat = z.object({
 export const getUsageStatsConfig = {
   title: "Get Usage Stats",
   description:
-    "Summarize this machine's locally-logged multimodal-mcp usage: call counts, token totals, and estimated cost (at paid-tier rates), grouped by model, tool, and backend. Reads ~/.multimodal-mcp/usage.jsonl. Costs are approximate and omitted for models with no known price.",
+    "What these tools were used for on this computer: calls, tokens and estimated cost by model, tool, provider and day.",
   inputSchema: {
-    since: z
-      .string()
-      .optional()
-      .describe(
-        "Only include calls at or after this ISO date/datetime (e.g. 2026-06-01).",
-      ),
-    until: z
-      .string()
-      .optional()
-      .describe("Only include calls at or before this ISO date/datetime."),
+    since: z.string().optional().describe("ISO date, e.g. 2026-06-01."),
+    until: z.string().optional().describe("ISO date."),
   },
   outputSchema: {
     totalCalls: z.number(),

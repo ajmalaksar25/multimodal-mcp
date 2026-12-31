@@ -13,6 +13,7 @@ import {
   errorResult,
   loadInlineImages,
   maxTextTokens,
+  modelInput,
   providerInput,
   recordCall,
   reserveBudget,
@@ -25,68 +26,44 @@ import {
 export const generateVideoConfig = {
   title: "Generate Video",
   description:
-    "Generate a video from a text prompt (and optionally a first-frame image) via a provider's video model. This is a long-running call — it waits until the video is ready (30s–several minutes), downloads it, and returns the saved file path(s). Video models are paid; pass confirm_paid: true. Defaults to a fast video model.",
+    "Create a short video from a prompt, with Gemini Omni or Veo. Always paid. The call lasts until the video is ready, 30 seconds to several minutes, then returns the saved path.",
   inputSchema: {
     prompt: z
       .string()
       .min(1)
-      .describe(
-        "Text prompt describing the video: subject, action, camera movement, style, lighting.",
-      ),
+      .describe("Subject, action, camera movement, style, lighting and sound."),
     input_images: z
       .array(z.string())
       .optional()
-      .describe(
-        "Local image path(s) to condition on (image-to-video / first frame). First image is used as the starting frame.",
-      ),
+      .describe("Paths of images. The first is the starting frame."),
     duration_sec: z
       .number()
       .int()
       .positive()
       .optional()
-      .describe("Clip duration in seconds (provider-dependent range)."),
-    aspect_ratio: z
-      .enum(["16:9", "9:16"])
-      .optional()
-      .describe("Aspect ratio: 16:9 (landscape) or 9:16 (portrait)."),
-    resolution: z
-      .string()
-      .optional()
-      .describe(
-        "Output resolution, e.g. '720p' or '1080p' (provider-dependent).",
-      ),
-    negative_prompt: z
-      .string()
-      .optional()
-      .describe("What to avoid in the generated video."),
+      .describe("Clip length. The allowed range depends on the model."),
+    aspect_ratio: z.enum(["16:9", "9:16"]).optional(),
+    resolution: z.string().optional().describe("E.g. 720p or 1080p."),
+    negative_prompt: z.string().optional().describe("What to avoid. Veo only."),
     generate_audio: z
       .boolean()
       .optional()
-      .describe("Generate audio along with the video (provider-dependent)."),
+      .describe("Veo: with sound or not. Omni always adds sound."),
     n: z
       .number()
       .int()
       .positive()
       .optional()
-      .describe("Number of clips to generate (provider-dependent)."),
-    model: z
-      .string()
-      .optional()
-      .describe(
-        "Model id (optionally 'provider:nativeId'). Defaults to a fast video model.",
-      ),
+      .describe("Number of clips. Veo only."),
+    model: modelInput,
     output_dir: z
       .string()
       .optional()
-      .describe(
-        "Directory to save the video(s). Defaults to ~/.multimodal-mcp/videos (override the root with MULTIMODAL_MCP_OUTPUT_DIR). Prefer an absolute path.",
-      ),
+      .describe("Absolute folder path. Default: ~/.multimodal-mcp/videos."),
     confirm_paid: z
       .boolean()
       .optional()
-      .describe(
-        "Required (true) — video generation is paid. Refuses the call otherwise.",
-      ),
+      .describe("Must be true: the user pays for the video."),
     provider: providerInput,
     backend: backendInput,
   },

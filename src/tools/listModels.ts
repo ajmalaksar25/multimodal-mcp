@@ -17,30 +17,22 @@ const capabilities = Object.keys(TOOL_FOR) as [Capability, ...Capability[]];
 export const listModelsConfig = {
   title: "List Models",
   description:
-    "Which providers are connected and which models they offer. Not needed before other tools: each picks a suitable model by itself. Without capability or query: a short overview with each tool's default model. With one of them: the matching models with prices, default first; pass an id as `model`. Lists are saved on this computer and renewed daily.",
+    "The connected providers and each tool's default model or, with capability or query, the matching models with prices. Only needed to pick another model than the default.",
   inputSchema: {
     capability: z
       .enum(capabilities)
       .optional()
-      .describe("List the models that can do this."),
+      .describe("Models that can do this."),
     query: z
       .string()
       .optional()
-      .describe(
-        "List the models whose id or name contains every word, e.g. 'flash image'.",
-      ),
-    provider: z
-      .string()
-      .optional()
-      .describe("Only this provider (e.g. 'gemini', 'vertex', 'openai')."),
-    include_paid: z
-      .boolean()
-      .optional()
-      .describe("Include paid-tier models (default: true)."),
+      .describe("Words in the model's id or name, e.g. 'flash image'."),
+    provider: z.string().optional().describe("gemini, vertex or openai."),
+    include_paid: z.boolean().optional().describe("Default: true."),
     refresh: z
       .boolean()
       .optional()
-      .describe("Ask the providers now instead of using the saved lists."),
+      .describe("Ask the providers now. The saved lists are renewed daily."),
   },
   outputSchema: {
     providers: z

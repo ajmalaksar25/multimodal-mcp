@@ -6,9 +6,8 @@ export const { config: analyzeImageConfig, handle: handleAnalyzeImage } =
     supportedHint: "jpg, png, webp, gif, heic, heif",
     mimeExample: "image/png",
     description:
-      "Describe or analyze an image (local path or URL; several at once as an array; jpg, png, webp, gif, heic, heif) via Gemini. Files <=18 MB are sent inline; larger files are uploaded through the Gemini Files API and polled until ACTIVE before generation. Default prompt produces a thorough description; override prompt for OCR, design critique, screenshot debugging, etc.",
-    promptDescribe:
-      "Instruction for the model. Defaults to a thorough-description prompt.",
+      "Look at images: describe them, read their text, review a design, debug a screenshot, read a chart.",
+    defaultTask: "a thorough description",
     defaultPrompt:
       "Describe this image in detail. Cover: (1) the main subject(s), (2) any visible text (transcribe verbatim if legible), (3) the setting and context, (4) notable details, layout, or unusual elements, (5) anything that would matter to someone using this for design, debugging, or analysis. Be specific.",
   });

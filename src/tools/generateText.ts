@@ -6,6 +6,7 @@ import {
   backendInput,
   errorResult,
   maxTextTokens,
+  modelInput,
   providerInput,
   recordCall,
   reserveBudget,
@@ -17,16 +18,11 @@ import {
 export const generateTextConfig = {
   title: "Generate Text",
   description:
-    "Generate text from a connected provider's model. Useful for cheap structured output or a second-opinion call. Defaults to a cheap text-capable model.",
+    "Ask another model for text: a second opinion or cheap bulk work.",
   inputSchema: {
-    prompt: z.string().min(1).describe("The user prompt."),
-    model: z
-      .string()
-      .optional()
-      .describe(
-        "Model id (optionally 'provider:nativeId'). Defaults to a cheap text-capable model.",
-      ),
-    system: z.string().optional().describe("Optional system instruction."),
+    prompt: z.string().min(1),
+    model: modelInput,
+    system: z.string().optional(),
     temperature: z.number().min(0).max(2).optional(),
     max_output_tokens: z.number().int().positive().optional(),
     provider: providerInput,

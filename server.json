@@ -1,0 +1,49 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ajmalaksar25/multimodal-mcp",
+  "title": "Multimodal",
+  "description": "See, hear and create media with Gemini, Vertex AI and OpenAI: images, audio and video.",
+  "version": "0.3.0",
+  "repository": {
+    "url": "https://github.com/ajmalaksar25/multimodal-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@ajmalaksar/multimodal-mcp",
+      "version": "0.3.0",
+      "transport": { "type": "stdio" },
+      "packageArguments": [{ "type": "positional", "value": "serve" }],
+      "environmentVariables": [
+        {
+          "name": "GEMINI_API_KEY",
+          "description": "Google AI Studio key, for Gemini. One provider is enough.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "OPENAI_API_KEY",
+          "description": "OpenAI key, for text, image analysis and image generation.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "GCP_PROJECT_ID",
+          "description": "Google Cloud project, for Vertex AI. Sign in with gcloud first.",
+          "isRequired": false
+        },
+        {
+          "name": "DAILY_BUDGET_USD",
+          "description": "Refuse model calls once today's estimated spend reaches this.",
+          "isRequired": false
+        },
+        {
+          "name": "MULTIMODAL_MCP_ALLOWED_DIRS",
+          "description": "Folders the tools may read from and write to. Default: any local path.",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}

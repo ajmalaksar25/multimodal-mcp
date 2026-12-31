@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { isEntryPoint } from "./lib/paths.js";
+import { reportingProgress } from "./lib/progress.js";
 import {
   analyzeAudioConfig,
   handleAnalyzeAudio,
@@ -37,26 +38,45 @@ const { version } = createRequire(import.meta.url)("../package.json") as {
   version: string;
 };
 
+const INSTRUCTIONS =
+  "See, hear and create media: analyze images, audio and video, and generate images and video. Give local files as absolute paths. Each tool picks a cheap suitable model by itself. Set confirm_paid only when the user agreed to pay.";
+
 export function createServer(): McpServer {
-  const server = new McpServer({
-    name: "multimodal-mcp",
-    version,
-  });
+  const server = new McpServer(
+    { name: "multimodal-mcp", version },
+    { instructions: INSTRUCTIONS },
+  );
 
   server.registerTool("list_models", listModelsConfig, handleListModels);
-  server.registerTool("generate_text", generateTextConfig, handleGenerateText);
-  server.registerTool("analyze_audio", analyzeAudioConfig, handleAnalyzeAudio);
-  server.registerTool("analyze_image", analyzeImageConfig, handleAnalyzeImage);
-  server.registerTool("analyze_video", analyzeVideoConfig, handleAnalyzeVideo);
+  server.registerTool(
+    "generate_text",
+    generateTextConfig,
+    reportingProgress(handleGenerateText),
+  );
+  server.registerTool(
+    "analyze_audio",
+    analyzeAudioConfig,
+    reportingProgress(handleAnalyzeAudio),
+  );
+  server.registerTool(
+    "analyze_image",
+    analyzeImageConfig,
+    reportingProgress(handleAnalyzeImage),
+  );
+  server.registerTool(
+    "analyze_video",
+    analyzeVideoConfig,
+    reportingProgress(handleAnalyzeVideo),
+  );
   server.registerTool(
     "generate_image",
     generateImageConfig,
-    handleGenerateImage,
+    reportingProgress(handleGenerateImage),
   );
   server.registerTool(
     "generate_video",
     generateVideoConfig,
-    handleGenerateVideo,
+    reportingProgress(handleGenerateVideo),
   );
   server.registerTool(
     "get_usage_stats",
