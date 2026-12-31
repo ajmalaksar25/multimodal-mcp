@@ -6,7 +6,7 @@ Multimodal models from Google (Gemini AI Studio **and** Vertex AI) and OpenAI as
 
 ## Why
 
-Coding agents are great at text but often can't *see* a screenshot, read a design, or produce an image asset. Point them at this MCP and they can: describe/transcribe media from disk, a URL or YouTube, OCR a screenshot, critique a design, and generate or edit images (text-to-image and image-to-image) — all through a small, typed tool surface. The same thing is available as a CLI for your own terminal.
+Coding agents are great at text but often can't *see* a screenshot, read a design, or produce an image asset. Point them at this MCP and they can: describe/transcribe media from disk, a URL or YouTube, OCR a screenshot, critique a design, generate or edit images, and make short videos — all through a small, typed tool surface. The same thing is available as a CLI for your own terminal.
 
 ## Install
 
@@ -115,8 +115,8 @@ An app started from the Dock or the Start menu may not have your shell's `PATH`,
 multimodal-mcp setup            # guided first-run (open key page, paste, verify, store)
 multimodal-mcp doctor           # show configured creds + test connectivity
 multimodal-mcp models [--capability c] [--provider p] [--include-paid] [--refresh] [--json]
-multimodal-mcp text "explain this error" [--model m] [--backend gemini|vertex]
-multimodal-mcp analyze ./screenshot.png [--prompt "what's broken?"] [--backend …]
+multimodal-mcp text "explain this error" [--model m] [--provider p]
+multimodal-mcp analyze ./screenshot.png [--prompt "what's broken?"] [--provider p]
 multimodal-mcp analyze before.png after.png --prompt "what changed?"       # several files
 multimodal-mcp analyze "https://youtu.be/VIDEO_ID" --prompt "summarize"
 multimodal-mcp generate "a red bicycle, studio lighting" --out ./assets --aspect 16:9
@@ -129,7 +129,7 @@ multimodal-mcp serve            # run the MCP server over stdio
 multimodal-mcp login | logout   # manage stored credentials
 ```
 
-`analyze` picks image/audio/video by the first file's extension (a YouTube link is video). `generate` saves files and prints their absolute paths. Repeat `--ref` to pass multiple reference images. `stats` summarizes local usage.
+`analyze` picks image/audio/video by the first file's extension (a YouTube link is video). `generate` saves files and prints their absolute paths. Repeat `--ref` to pass multiple reference images. `--provider` takes `gemini`, `vertex` or `openai`; `--backend` is its older name. `stats` summarizes local usage.
 
 ## Tools
 
@@ -137,10 +137,10 @@ multimodal-mcp login | logout   # manage stored credentials
 |---|---|
 | `list_models` | Without arguments: which providers are connected and the default model of each tool. With `capability` or `query`: the matching models with prices. Also takes `provider`, `include_paid` and `refresh`. See [Model lists](#model-lists). |
 | `generate_text` | Generate text. Defaults to a cheap text-capable model; accepts `model`, `system`, `temperature`, `max_output_tokens`, `provider`. |
-| `analyze_audio` | Transcribe or analyze audio (mp3, ogg, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline; larger ones go through the Gemini Files API, which Vertex AI doesn't have, and are deleted from it after the answer. Override the default transcription prompt as needed. |
+| `analyze_audio` | Transcribe or analyze audio (mp3, ogg, opus, wav, flac, aiff, aac, m4a). Files ≤18 MB go inline; larger ones go through the Gemini Files API, which Vertex AI doesn't have, and are deleted from it after the answer. Override the default transcription prompt as needed. |
 | `analyze_image` | Describe or analyze images (jpg, png, webp, gif, heic, heif). Default prompt is a thorough description; override for OCR, design critique, screenshot debugging, chart reading, etc. |
 | `analyze_video` | Describe or analyze video (mp4, mov, webm, mpeg, avi, wmv, flv, 3gp), with a 15-min processing-poll timeout. Default prompt is a scene-by-scene description with `[MM:SS]` timestamps + summary. |
-| `generate_image` | Generate or edit images (Nano Banana family). Text-to-image by default; pass `input_images` for image-to-image editing/composition, plus optional `aspect_ratio` / `image_size` (best on the Pro models). Cheap default `gemini-3.1-flash-lite-image`: it makes 1K images and, on Vertex AI, needs the `global` location. Paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
+| `generate_image` | Generate or edit images with Gemini (Nano Banana) or OpenAI (GPT Image). Text-to-image by default; pass `input_images` for image-to-image editing/composition. Gemini takes `aspect_ratio` / `image_size` (best on the Pro models); OpenAI takes `size`, `n`, `quality`, `background` and `output_format`. Cheap default `gemini-3.1-flash-lite-image`: it makes 1K images and, on Vertex AI, needs the `global` location. Paid models require `confirm_paid: true`. Saves to `~/.multimodal-mcp/images/` (or `output_dir`) and returns absolute paths. |
 | `generate_video` | Generate a video from a prompt and optional images, with Gemini Omni (AI Studio) or Veo (Vertex AI). The call lasts until the video is ready (30 seconds to several minutes). Always paid, so it needs `confirm_paid: true`. Saves to `~/.multimodal-mcp/videos/` (or `output_dir`). |
 | `get_usage_stats` | Summarize locally-logged usage — call counts, token totals, and estimated cost (paid-tier rates) grouped by model, tool, and backend. Optional `since` / `until` ISO date filters. Reads `~/.multimodal-mcp/usage.jsonl`. |
 
@@ -166,7 +166,7 @@ Local files share the 18 MB inline allowance; the rest go through the Files API 
 
 The generate and analyze tools return `cost_usd` and the token counts in `structuredContent`, plus a second content block such as `cost_usd: 0.000442 (1000 input + 100 output tokens)`; the answer stays in the first block. The CLI prints the answer to stdout and the cost line to stderr. It is computed from the token counts the API returns and the price tables in [`src/providers/google.ts`](./src/providers/google.ts) and [`openai.ts`](./src/providers/openai.ts) (paid Standard tier list prices; on the free tier you pay nothing). When a model or price isn't in the table, `cost_usd` is left out and `cost_note` says the price is unknown.
 
-Every model-invoking tool also accepts a `provider` arg (`gemini`, `vertex` or `openai`; `backend` is its older name), and logs one usage record per call (see [Usage analytics](#usage-analytics)). Transient Gemini overloads (`503 UNAVAILABLE` / `429`) are retried automatically with exponential backoff.
+Every model-invoking tool also accepts a `provider` arg (`gemini`, `vertex` or `openai`; `backend` is its older name), and logs one usage record per call (see [Usage analytics](#usage-analytics)). Overloads (`503` / `429`) are retried automatically with exponential backoff, except for Gemini Omni video, where a retry could be billed twice.
 
 ## Providers
 
@@ -176,7 +176,7 @@ Each call runs on one provider, chosen with `provider` or with a qualified model
 - **`vertex`** — Vertex AI on Google Cloud, using `GCP_PROJECT_ID` (+ optional `GCP_LOCATION`, default `global`) and Application Default Credentials (`gcloud auth application-default login`, or `GOOGLE_APPLICATION_CREDENTIALS` pointing at a service-account JSON).
 - **`openai`** — text, image analysis and image generation, authenticated with `OPENAI_API_KEY`.
 
-The same Gemini model ids work on both; choose `vertex` to bill and quota through your Google Cloud project.
+The same Gemini model ids work on `gemini` and `vertex`; choose `vertex` to bill and quota through your Google Cloud project.
 
 ### Model lists
 
@@ -217,12 +217,13 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | `OPENAI_API_KEY` | openai | https://platform.openai.com/api-keys |
 | `OPENAI_BASE_URL` | openai | Another OpenAI-compatible address (optional) |
 | `MULTIMODAL_DEFAULT_PROVIDER` | — | Default provider: `gemini`, `vertex` or `openai` |
-| `MULTIMODAL_GOOGLE_BACKEND` | both | Default backend: `gemini` (default) or `vertex` |
-| `MULTIMODAL_MCP_PASSPHRASE` | both | Passphrase to encrypt/decrypt the stored credentials (optional) |
-| `MULTIMODAL_MCP_HOME` | both | Config dir for credentials, model lists and usage log (default `~/.multimodal-mcp`) |
+| `MULTIMODAL_GOOGLE_BACKEND` | — | Default Google backend: `gemini` (default) or `vertex` |
+| `MULTIMODAL_MCP_PASSPHRASE` | — | Passphrase to encrypt/decrypt the stored credentials (optional) |
+| `MULTIMODAL_MCP_HOME` | — | Folder for credentials, model lists, the usage log and the daily spend (default `~/.multimodal-mcp`) |
 | `MULTIMODAL_MCP_OUTPUT_DIR` | — | Root for generated images and videos (default `~/.multimodal-mcp`) |
 | `MULTIMODAL_MCP_ALLOWED_DIRS` | — | Folders the tools may read from and write to (default: any local path). See [Which files the tools can reach](#which-files-the-tools-can-reach) |
 | `MULTIMODAL_MCP_NO_USAGE_LOG` | — | Set to `1` to disable local usage logging |
+| `MULTIMODAL_MCP_OFFLINE` | — | Set to `1` to use the built-in model lists instead of asking the providers |
 | `DAILY_BUDGET_USD` | — | Refuse model calls once today's estimated spend (UTC) reaches this, and models with no known price |
 
 ## Roadmap
@@ -236,10 +237,11 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 | M2 | Async job runner + long video | |
 | M3 | `generate_image` (Nano Banana family) + paid-gating | ✓ |
 | M3+ | image-to-image / reference (`input_images`), aspect ratio & size | ✓ |
+| M3+ | `generate_video` (Gemini Omni, Veo) | ✓ |
 | M3+ | budget enforcement (`DAILY_BUDGET_USD`) | ✓ |
 | M4 | Vertex AI backend (Gemini models) | ✓ |
-| M4+ | Vertex Imagen / Veo via predict API | |
-| M5 | OpenRouter as a provider | |
+| M5 | OpenAI as a provider + live model lists | ✓ |
+| M5+ | OpenRouter as a provider | |
 | M6− | Usage logging + `stats` CLI / `get_usage_stats` tool + budget guard + web `dashboard` | ✓ |
 | M6 | Ink TUI (`config`, `models`, `jobs`, `usage`) | |
 | M7 | Public release (npm) | ✓ |
@@ -249,6 +251,7 @@ Set `MULTIMODAL_MCP_NO_USAGE_LOG=1` to turn logging off. The file is append-only
 ```bash
 pnpm run dev         # run the MCP server via tsx (stdio)
 pnpm test            # vitest
+pnpm run lint        # Biome
 pnpm run typecheck   # tsc --noEmit
 pnpm run build       # tsc → dist/
 ```
