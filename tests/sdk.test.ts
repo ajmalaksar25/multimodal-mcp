@@ -17,9 +17,7 @@ import { saveCredentials } from "../src/lib/credentials.js";
 import { openMedia } from "../src/lib/media.js";
 import { MP4 } from "./fixtures.js";
 
-// The real @google/genai client against a local stand-in for the Gemini API.
 describe("with the real SDK", () => {
-  // Loading the SDK can take seconds on a busy machine; keep it out of a test's own limit.
   beforeAll(() => import("@google/genai"), 30_000);
 
   let home: string;
@@ -57,7 +55,7 @@ describe("with the real SDK", () => {
     vi.stubEnv("GOOGLE_VERTEX_BASE_URL", base);
     vi.stubEnv("MULTIMODAL_MCP_HOME", home);
     vi.stubEnv("GEMINI_API_KEY", "test-key");
-    vi.resetModules(); // env.ts reads the environment when it is imported
+    vi.resetModules();
   });
 
   afterEach(async () => {
@@ -68,7 +66,6 @@ describe("with the real SDK", () => {
 
   it("uploads a file whose name isn't Latin-1, then deletes the upload", async () => {
     const { analyzeMedia } = await import("../src/providers/gemini.js");
-    // macOS puts U+202F before AM/PM in the names of its own recordings.
     const filePath = join(home, "Recording at 3.04.05\u202fPM.mov");
     writeFileSync(filePath, MP4);
     const mimeType = "video/quicktime";

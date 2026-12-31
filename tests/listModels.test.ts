@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  clearModelCache,
+  forgetModelsInMemory,
   type Provider,
   registerProviderFactory,
 } from "../src/models/registry.js";
@@ -65,7 +65,7 @@ describe("list_models tool", () => {
   it("covers one provider when asked", async () => {
     const { providers, tools } = await list({ provider: "vertex" });
     expect(providers.map((p: { id: string }) => p.id)).toEqual(["vertex"]);
-    expect(tools).toEqual([]); // not connected
+    expect(tools).toEqual([]);
   });
 
   describe("with dated copies of a model", () => {
@@ -88,7 +88,7 @@ describe("list_models tool", () => {
     beforeEach(() => registerProviderFactory(factory(true)));
     afterEach(() => {
       registerProviderFactory(factory(false));
-      clearModelCache();
+      forgetModelsInMemory();
     });
 
     it("leaves out copies of a listed model, unless searched for", async () => {

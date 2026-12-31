@@ -4,7 +4,7 @@ import { openaiBaseUrl, requireOpenAIKey } from "../lib/env.js";
 import { toBase64 } from "../lib/media.js";
 import {
   type Capability,
-  newestOf,
+  newestPricedFirst,
   type ProviderModel,
 } from "../models/model.js";
 import { maybeBilled, wasCutOff } from "./billing.js";
@@ -18,10 +18,6 @@ import type {
   Provider,
 } from "./types.js";
 
-// Thin overlay + static fallback for OpenAI: GET /v1/models returns neither
-// pricing nor capabilities, so this table supplies prices, cost tiers, and
-// capability corrections for the ids that matter, and doubles as the offline
-// seed. Small and maintained — a price overlay, not a model registry.
 interface CatalogEntry {
   id: string;
   displayName?: string;
@@ -32,8 +28,7 @@ interface CatalogEntry {
   price?: ProviderModel["price"];
 }
 
-// The same for GPT Image 2, 2.5 and 2.6.
-const GPT_IMAGE_PRICE: ProviderModel["price"] = {
+const GPT_IMAGE_2_PRICE: ProviderModel["price"] = {
   per1MInput: 5,
   per1MImageInput: 8,
   per1MImageOutput: 30,
@@ -78,7 +73,7 @@ const OPENAI_CATALOG: CatalogEntry[] = [
     description: "Fast image generation and editing, for quick iterations.",
     capabilities: ["image_generation"],
     costTier: "paid",
-    price: GPT_IMAGE_PRICE,
+    price: GPT_IMAGE_2_PRICE,
   },
   {
     id: "gpt-image-2.6-sunburst",
@@ -86,13 +81,12 @@ const OPENAI_CATALOG: CatalogEntry[] = [
     description: "Image generation and precise edits with fine detail.",
     capabilities: ["image_generation"],
     costTier: "paid",
-    price: GPT_IMAGE_PRICE,
+    price: GPT_IMAGE_2_PRICE,
   },
 ];
 
 const CATALOG_BY_ID = new Map(OPENAI_CATALOG.map((e) => [e.id, e]));
 
-// The families a default is taken from, cheapest first (see newestOf).
 const CHAT_FAMILIES = [/^gpt-([\d.]+)-luna$/, /^gpt-([\d.]+)o?-mini$/];
 const DEFAULT_FAMILIES: Partial<Record<Capability, RegExp[]>> = {
   text: CHAT_FAMILIES,
@@ -106,9 +100,7 @@ function inferCapabilities(id: string): Capability[] {
   if (/embedding/.test(s)) return ["embedding"];
   if (/gpt-image|dall-e/.test(s)) return ["image_generation"];
   if (/(^|[-_])sora/.test(s)) return ["video_generation"];
-  // Speech/audio/moderation models aren't reachable through our tools yet.
   if (/whisper|tts|realtime|moderation|transcribe|audio/.test(s)) return [];
-  // Current chat models are multimodal (text + vision).
   if (/^(gpt-|o\d|chatgpt|omni)/.test(s)) {
     return ["text", "image_understanding"];
   }
@@ -116,8 +108,8 @@ function inferCapabilities(id: string): Capability[] {
 }
 
 function toModel(id: string): ProviderModel {
-  // A dated snapshot costs what its alias does.
-  const overlay = CATALOG_BY_ID.get(id.replace(/-\d{4}-\d{2}-\d{2}$/, ""));
+  const undatedId = id.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+  const overlay = CATALOG_BY_ID.get(undatedId);
   return {
     id,
     provider: "openai",
@@ -129,7 +121,7 @@ function toModel(id: string): ProviderModel {
       overlay?.costTier ?? (/^gpt-image-/.test(id) ? "paid" : undefined),
     price:
       overlay?.price ??
-      (/^gpt-image-2(\D|$)/.test(id) ? GPT_IMAGE_PRICE : undefined),
+      (/^gpt-image-2(\D|$)/.test(id) ? GPT_IMAGE_2_PRICE : undefined),
   };
 }
 
@@ -141,8 +133,6 @@ function outputMime(format?: string): string {
 
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 
-// Native OpenAI connector. Text + image analysis via chat/completions, image
-// generation/editing via the Images API.
 export class OpenAIProvider implements Provider {
   readonly id = "openai";
 
@@ -207,7 +197,7 @@ export class OpenAIProvider implements Provider {
     capability: Capability,
     models: ProviderModel[],
   ): ProviderModel | undefined {
-    return newestOf(DEFAULT_FAMILIES[capability] ?? [], models);
+    return newestPricedFirst(DEFAULT_FAMILIES[capability] ?? [], models);
   }
 
   async validate(): Promise<void> {
@@ -229,11 +219,8 @@ export class OpenAIProvider implements Provider {
   }
 
   async analyzeMedia(opts: AnalyzeMediaOptions): Promise<GenerateResult> {
-    // Only image understanding (vision) is exposed for OpenAI; audio/video
-    // aren't advertised as capabilities, so they never route here.
     const images: object[] = [];
     for (const { filePath, mimeType, data } of [opts, ...(opts.more ?? [])]) {
-      // OpenAI fetches URLs itself; nothing is downloaded here.
       const url = data
         ? `data:${mimeType};base64,${await toBase64(data)}`
         : filePath;

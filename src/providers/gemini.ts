@@ -1,14 +1,20 @@
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
+  File,
   GenerateContentResponse,
   GoogleGenAI,
   Model,
   Part,
 } from "@google/genai";
-import { INLINE_AUDIO_THRESHOLD_BYTES } from "../lib/audio.js";
-import { env, requireGeminiKey, requireVertexConfig } from "../lib/env.js";
-import { toBase64 } from "../lib/media.js";
+import {
+  type Backend,
+  defaultBackend,
+  requireGeminiKey,
+  requireVertexConfig,
+} from "../lib/env.js";
+import { errorMessage } from "../lib/errors.js";
+import { INLINE_BYTES, toBase64 } from "../lib/media.js";
 import { pollUntil } from "../lib/poll.js";
 import { maybeBilled, wasCutOff } from "./billing.js";
 import type {
@@ -22,19 +28,8 @@ import type {
   TokenUsage,
 } from "./types.js";
 
-// Both Google providers use the same @google/genai SDK; only client
-// construction differs (AI Studio uses an API key, Vertex uses project/location
-// + ADC). `Backend` is the internal selector that picks which client to build.
-export type Backend = "gemini" | "vertex";
-
-export function defaultBackend(): Backend {
-  return env.MULTIMODAL_GOOGLE_BACKEND === "vertex" ? "vertex" : "gemini";
-}
-
 const _clients: Partial<Record<Backend, GoogleGenAI>> = {};
 
-// The SDK is loaded on first use: every agent session keeps a copy of this
-// server, and most never call a model.
 async function buildClient(backend: Backend): Promise<GoogleGenAI> {
   const { GoogleGenAI } = await import("@google/genai");
   if (backend === "vertex") {
@@ -56,15 +51,11 @@ export async function getClient(
   return client;
 }
 
-// Lightweight auth/connectivity check: lists one model. Throws if credentials
-// are missing or rejected — used by `setup`/`login`/`doctor` to verify access
-// without spending tokens.
 export async function validateBackend(backend?: Backend): Promise<void> {
   const client = await getClient(backend);
   await client.models.list({ config: { pageSize: 1 } });
 }
 
-// Live model discovery for a backend. Iterates the SDK pager across pages.
 export async function listRawModels(backend?: Backend): Promise<Model[]> {
   const client = await getClient(backend);
   const pager = await withRetry(() =>
@@ -75,7 +66,6 @@ export async function listRawModels(backend?: Backend): Promise<Model[]> {
   return models;
 }
 
-// Test seam: inject a fake client for a backend (or reset with null).
 export function setClient(backend: Backend, client: GoogleGenAI | null): void {
   if (client) {
     _clients[backend] = client;
@@ -86,7 +76,6 @@ export function setClient(backend: Backend, client: GoogleGenAI | null): void {
 
 const RETRYABLE_CODES = new Set([429, 500, 503]);
 
-// Only transient server errors are retryable; 400/401/403/404 throw immediately.
 function isRetryable(err: unknown): boolean {
   const e = err as { status?: unknown; code?: unknown; message?: string };
   const code =
@@ -104,8 +93,6 @@ function isRetryable(err: unknown): boolean {
   );
 }
 
-// Retry transient overloads (503 UNAVAILABLE / 429 / 500) with exponential
-// backoff + jitter — Gemini's serving capacity 503s are usually momentary.
 async function withRetry<T>(fn: () => Promise<T>, retries = 3): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -118,8 +105,11 @@ async function withRetry<T>(fn: () => Promise<T>, retries = 3): Promise<T> {
   }
 }
 
-const paidCall = <T>(fn: () => Promise<T>): Promise<T> =>
-  maybeBilled(withRetry(fn), wasCutOff);
+const paidOnce = <T>(call: Promise<T>): Promise<T> =>
+  maybeBilled(call, wasCutOff);
+
+const paidWithRetry = <T>(fn: () => Promise<T>): Promise<T> =>
+  paidOnce(withRetry(fn));
 
 type Backended<T> = T & { backend?: Backend };
 
@@ -127,7 +117,7 @@ export async function generateText(
   opts: Backended<GenerateTextOptions>,
 ): Promise<GenerateResult> {
   const client = await getClient(opts.backend);
-  const response = await paidCall(() =>
+  const response = await paidWithRetry(() =>
     client.models.generateContent({
       model: opts.model,
       contents: opts.prompt,
@@ -143,67 +133,59 @@ export async function generateText(
 
 const DEFAULT_PROCESSING_TIMEOUT_MS = 5 * 60_000;
 
-// Uploads a file and waits until Google has processed it. Its name goes into
-// `uploads` for the caller to delete: nothing refers to it after the answer, and
-// it would otherwise stay in the account (and its storage quota) for 48 hours.
-async function uploadFile(
+async function upload(
   client: GoogleGenAI,
   file: Blob,
   mimeType: string,
-  timeoutMs: number,
-  uploads: string[],
-): Promise<Part> {
+): Promise<File & { name: string }> {
   // A Blob, not the path: given a path the SDK puts the file name in an HTTP
   // header, which fails for any name outside Latin-1.
-  let uploaded = await client.files.upload({
-    file,
-    config: { mimeType },
-  });
-  const name = uploaded.name;
-  if (name) uploads.push(name);
-  const start = Date.now();
-  while (uploaded.state === "PROCESSING") {
-    if (Date.now() - start > timeoutMs) {
-      throw new Error(
-        `Files API processing timed out after ${Math.round(timeoutMs / 1000)}s (file: ${name}).`,
-      );
-    }
-    await new Promise((r) => setTimeout(r, 2000));
-    if (!name) {
-      throw new Error("Uploaded file has no name; cannot poll for state.");
-    }
-    uploaded = await withRetry(() => client.files.get({ name }));
-  }
-  if (uploaded.state !== "ACTIVE") {
-    throw new Error(
-      `Files API upload did not become ACTIVE; final state: ${uploaded.state ?? "unknown"}.`,
-    );
-  }
-  return { fileData: { fileUri: uploaded.uri, mimeType } };
+  const uploaded = await client.files.upload({ file, config: { mimeType } });
+  const { name } = uploaded;
+  if (!name) throw new Error("The uploaded file has no name.");
+  return { ...uploaded, name };
 }
 
-// One media-understanding entrypoint for image/audio/video; callers pass the
-// per-media inline threshold and processing timeout via opts.
+async function waitUntilActive(
+  client: GoogleGenAI,
+  uploaded: File & { name: string },
+  timeoutMs: number,
+): Promise<string | undefined> {
+  const { name } = uploaded;
+  const { state, uri } = await pollUntil<File>(
+    uploaded,
+    () => withRetry(() => client.files.get({ name })),
+    (file) => file.state !== "PROCESSING",
+    { intervalMs: 2000, timeoutMs, label: `Files API processing of ${name}` },
+  );
+  if (state !== "ACTIVE") {
+    throw new Error(
+      `Files API upload did not become ACTIVE; final state: ${state ?? "unknown"}.`,
+    );
+  }
+  return uri;
+}
+
 export async function analyzeMedia(
   opts: Backended<AnalyzeMediaOptions>,
 ): Promise<GenerateResult> {
   const client = await getClient(opts.backend);
   const timeoutMs = opts.processingTimeoutMs ?? DEFAULT_PROCESSING_TIMEOUT_MS;
-  const threshold = opts.inlineThresholdBytes ?? INLINE_AUDIO_THRESHOLD_BYTES;
-  const uploads: string[] = [];
+  const threshold = opts.inlineThresholdBytes ?? INLINE_BYTES;
+  const uploadedNames: string[] = [];
   try {
     const parts: Part[] = [];
-    let inlineBytes = 0; // the limit is on the request, so it is shared
+    let inlineBytes = 0;
     for (const { filePath, mimeType, data } of [opts, ...(opts.more ?? [])]) {
-      // Google fetches URLs itself; nothing is downloaded here.
       if (!data) {
         parts.push({ fileData: { fileUri: filePath, mimeType } });
         continue;
       }
       if (inlineBytes + data.size > threshold) {
-        parts.push(
-          await uploadFile(client, data, mimeType, timeoutMs, uploads),
-        );
+        const uploaded = await upload(client, data, mimeType);
+        uploadedNames.push(uploaded.name);
+        const fileUri = await waitUntilActive(client, uploaded, timeoutMs);
+        parts.push({ fileData: { fileUri, mimeType } });
         continue;
       }
       inlineBytes += data.size;
@@ -211,7 +193,7 @@ export async function analyzeMedia(
     }
     parts.push({ text: opts.prompt });
 
-    const response = await paidCall(() =>
+    const response = await paidWithRetry(() =>
       client.models.generateContent({
         model: opts.model,
         contents: [{ role: "user", parts }],
@@ -223,7 +205,7 @@ export async function analyzeMedia(
     );
     return shapeResult(response, opts.model);
   } finally {
-    for (const name of uploads) {
+    for (const name of uploadedNames) {
       await client.files.delete({ name }).catch(() => {});
     }
   }
@@ -234,8 +216,6 @@ export async function generateImage(
 ): Promise<GenerateImageResult> {
   const client = await getClient(opts.backend);
 
-  // With reference images, send them as inline parts before the prompt
-  // (image-to-image / editing / composition); otherwise a plain text prompt.
   const contents =
     opts.inputImages && opts.inputImages.length > 0
       ? [
@@ -256,7 +236,7 @@ export async function generateImage(
       ? { aspectRatio: opts.aspectRatio, imageSize: opts.imageSize }
       : undefined;
 
-  const response = await paidCall(() =>
+  const response = await paidWithRetry(() =>
     client.models.generateContent({
       model: opts.model,
       contents,
@@ -303,8 +283,7 @@ export async function generateImage(
 function shapeUsage(response: GenerateContentResponse): TokenUsage | undefined {
   const u = response.usageMetadata;
   if (!u) return undefined;
-  // Thinking tokens are billed as output but counted separately by the API,
-  // which leaves out counts that are zero.
+  // Thinking tokens are billed as output but counted separately by the API.
   let completionTokens: number | undefined;
   if (u.candidatesTokenCount != null || u.thoughtsTokenCount != null) {
     completionTokens =
@@ -327,8 +306,6 @@ const VIDEO_POLL_INTERVAL_MS = 10_000;
 
 type VideoCall = Backended<GenerateVideoOptions> & { pollIntervalMs?: number };
 
-// Blocks the single tool call to completion (like the Files API path) and
-// returns file paths — the same ergonomics as generateImage.
 export function generateVideo(opts: VideoCall): Promise<GenerateVideoResult> {
   return /omni/.test(opts.model) ? omniVideo(opts) : veoVideo(opts);
 }
@@ -347,8 +324,7 @@ async function omniVideo(opts: VideoCall): Promise<GenerateVideoResult> {
   }
   const client = await getClient(opts.backend);
   const timeoutMs = opts.processingTimeoutMs ?? VIDEO_GEN_TIMEOUT_MS;
-  // Not retried: a request that failed late may have made, and billed, a clip.
-  const interaction = await maybeBilled(
+  const interaction = await paidOnce(
     client.interactions.create(
       {
         model: opts.model,
@@ -373,7 +349,6 @@ async function omniVideo(opts: VideoCall): Promise<GenerateVideoResult> {
       },
       { timeout: timeoutMs, maxRetries: 0 },
     ),
-    wasCutOff,
   );
 
   const video = interaction.output_video;
@@ -410,11 +385,9 @@ async function omniVideo(opts: VideoCall): Promise<GenerateVideoResult> {
   };
 }
 
-// Waits for a clip to be written and returns its size.
 const saveClip = (path: string, written: Promise<void>): Promise<number> =>
   maybeBilled(written.then(async () => (await stat(path)).size));
 
-// The clip is paid for by now, so every failure says where it still is.
 async function downloadWhenReady(
   client: GoogleGenAI,
   uri: string,
@@ -440,13 +413,12 @@ async function downloadWhenReady(
     await client.files.download({ file: name, downloadPath });
   } catch (error) {
     throw new Error(
-      `The clip was made but not downloaded (Google keeps ${name} for 48 hours): ${error instanceof Error ? error.message : String(error)}`,
+      `The clip was made but not downloaded (Google keeps ${name} for 48 hours): ${errorMessage(error)}`,
       { cause: error },
     );
   }
 }
 
-// Veo is a long-running operation: submit → poll until done → download.
 async function veoVideo(opts: VideoCall): Promise<GenerateVideoResult> {
   const client = await getClient(opts.backend);
   const first = opts.inputImages?.[0];
@@ -454,7 +426,7 @@ async function veoVideo(opts: VideoCall): Promise<GenerateVideoResult> {
     ? { imageBytes: first.data, mimeType: first.mimeType }
     : undefined;
 
-  let operation = await paidCall(() =>
+  let operation = await paidWithRetry(() =>
     client.models.generateVideos({
       model: opts.model,
       prompt: opts.prompt,
@@ -501,8 +473,7 @@ async function veoVideo(opts: VideoCall): Promise<GenerateVideoResult> {
       filePath,
       video.videoBytes
         ? writeFile(filePath, Buffer.from(video.videoBytes, "base64"))
-        : // The result is a short-lived download URL; the SDK adds auth.
-          client.files.download({ file: video, downloadPath: filePath }),
+        : client.files.download({ file: video, downloadPath: filePath }),
     );
     files.push({
       path: filePath,

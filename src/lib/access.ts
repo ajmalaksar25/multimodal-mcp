@@ -9,19 +9,11 @@ import {
 } from "node:path";
 import { resolvePath } from "./paths.js";
 
-// Which paths a tool argument may name. Folders from the user's own settings
-// (MULTIMODAL_MCP_HOME, MULTIMODAL_MCP_OUTPUT_DIR) don't come through here.
-
-// Under the MULTIMODAL_MCP_OUTPUT_DIR override, else ~/.multimodal-mcp. Never the
-// package dir: that lands in an unwritable node_modules on a published install
-// and is wiped on reinstall.
 export function defaultOutputDir(subdir: string): string {
   const root = process.env.MULTIMODAL_MCP_OUTPUT_DIR || "~/.multimodal-mcp";
   return resolvePath(join(root, subdir));
 }
 
-// The folders in MULTIMODAL_MCP_ALLOWED_DIRS (separated like PATH), or null
-// when it is not set and any local path will do.
 function allowedDirs(): string[] | null {
   const raw = process.env.MULTIMODAL_MCP_ALLOWED_DIRS;
   if (!raw) return null;
@@ -37,8 +29,6 @@ function contains(dir: string, path: string): boolean {
   return !/^\.\.($|[/\\])/.test(rest) && !isAbsolute(rest);
 }
 
-// The path with every link in it followed. A part that doesn't exist yet (a new
-// output folder) is kept as written.
 async function realPath(path: string): Promise<string> {
   try {
     return await realpath(path);
@@ -53,12 +43,10 @@ async function realPath(path: string): Promise<string> {
   }
 }
 
-// The absolute form of a path given to a tool, with links followed when folders
-// are set. Throws when it is outside them, or on a network share that isn't one
-// of them: only opening `\\host\share` makes Windows sign in to that host.
 export async function permittedPath(input: string): Promise<string> {
   const path = resolvePath(input);
   const dirs = allowedDirs();
+  // Just opening `\\host\share` makes Windows sign in to that host.
   if (
     process.platform === "win32" &&
     path.startsWith("\\\\") &&
@@ -70,7 +58,6 @@ export async function permittedPath(input: string): Promise<string> {
   }
   if (!dirs) return path;
   const real = await realPath(path);
-  // What the tools save by default can always be read back.
   const saved = ["images", "videos"].map(defaultOutputDir);
   for (const dir of [...dirs, ...saved]) {
     const realDir = await realPath(dir).catch(() => null);
@@ -81,7 +68,6 @@ export async function permittedPath(input: string): Promise<string> {
   );
 }
 
-// The same for a file to read. `label` starts the error, e.g. "Image file".
 export async function permittedFile(
   input: string,
   label: string,

@@ -1,6 +1,6 @@
 # multimodal-mcp — project guide
 
-MCP server **and** CLI exposing Google Gemini/Vertex (and soon **OpenRouter** + GPT-image) multimodal models — analyze image/audio/video and generate/edit images — for Claude Code and other agents. **Published as `@ajmalaksar/multimodal-mcp` on npm.** It is a build-in-public brand asset; the goal is adoption + more providers.
+MCP server **and** CLI exposing multimodal models from Google (Gemini, Vertex AI) and OpenAI — analyze image/audio/video, generate/edit images, generate video — for Claude Code and other agents. **Published as `@ajmalaksar/multimodal-mcp` on npm.** It is a build-in-public brand asset; the goal is adoption + more providers.
 
 ## Engineering principles (don't violate)
 
@@ -11,9 +11,8 @@ MCP server **and** CLI exposing Google Gemini/Vertex (and soon **OpenRouter** + 
 
 ## Map
 
-- **Next-milestone plan:** `docs/0.2.0-dynamic-providers.md` — dynamic provider registry, routing, cycle budget. **Read it before touching `src/models/registry.ts` or adding a provider.**
-- **Resume context:** `HANDOFF.md`.
-- Tools `src/tools/*` (thin) → resolve via registry `selectModel` → a `Provider` (`src/providers/types.ts`). Connectors: `GoogleProvider` (`src/providers/google.ts`, registered as `gemini`+`vertex`) over the SDK adapter `src/providers/gemini.ts` → `@google/genai`; `OpenAIProvider` (`src/providers/openai.ts`, native `fetch`, id `openai`). Add a provider = implement `Provider` + `registerProviderFactory` in `src/models/registry.ts` (provider registry + dynamic `listModels` + Q1 routing + retired-model handling; saved lists in `src/models/modelLists.ts`). Provider-neutral data types + cost helpers in `src/models/model.ts`. Shared tool helpers `src/tools/shared.ts`. CLI `src/cli.ts`. Tool paths go through `permittedPath`/`permittedFile` (`src/lib/access.ts`) and local media through `openMedia` (`src/lib/media.ts`); every model call reserves its cost first (`reserveBudget` in `shared.ts`, ledger in `src/lib/budget.ts`). Analytics `src/lib/usage.ts` + web dashboard `src/lib/dashboard.ts`. Encrypted creds `src/lib/credentials.ts`. (0.2.0 Phases 1/2a/2b/4 done — dynamic registry + hardening + direct OpenAI + Veo video via `generate_video`/`pollUntil`; Phase 3 budget next. `MULTIMODAL_MCP_OFFLINE=1` forces static catalogs.)
+- **Provider design:** `docs/0.2.0-dynamic-providers.md` — dynamic provider registry, routing, cycle budget. **Read it before touching `src/models/registry.ts` or adding a provider.**
+- Tools `src/tools/*` (thin) → resolve via registry `selectModel` → a `Provider` (`src/providers/types.ts`). Connectors: `GoogleProvider` (`src/providers/google.ts`, registered as `gemini`+`vertex`) over the SDK adapter `src/providers/gemini.ts` → `@google/genai`; `OpenAIProvider` (`src/providers/openai.ts`, native `fetch`, id `openai`). Add a provider = implement `Provider` + `registerProviderFactory` in `src/models/registry.ts` (provider registry + dynamic `listModels` + Q1 routing + retired-model handling; saved lists in `src/models/modelLists.ts`). Provider-neutral data types + cost helpers in `src/models/model.ts`. Shared tool helpers `src/tools/shared.ts`. CLI `src/cli.ts`. Tool paths go through `permittedPath`/`permittedFile` (`src/lib/access.ts`) and local media through `openMedia` (`src/lib/media.ts`); every model call reserves its cost first (`reserveBudget` in `shared.ts`, ledger in `src/lib/budget.ts`). Analytics `src/lib/usage.ts` + web dashboard `src/lib/dashboard.ts`. Encrypted creds `src/lib/credentials.ts`. (0.2.0 Phases 1/2a/2b/4 done — dynamic registry + hardening + direct OpenAI + Veo video via `generate_video`/`pollUntil`; `MULTIMODAL_MCP_OFFLINE=1` forces static catalogs.)
 
 ## Workflow
 

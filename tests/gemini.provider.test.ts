@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MaybeBilledError } from "../src/providers/billing.js";
 import * as gemini from "../src/providers/gemini.js";
 
-// A minimal fake of the @google/genai client surface the provider uses.
 function fakeClient(overrides: Record<string, unknown> = {}) {
   const { files, ...rest } = overrides;
   return {
@@ -109,7 +108,7 @@ describe("gemini provider", () => {
       mimeType: "video/mp4",
       data: new Blob(["data"]),
       prompt: "describe",
-      inlineThresholdBytes: 0, // force the Files API path
+      inlineThresholdBytes: 0,
     });
 
     expect(upload).toHaveBeenCalledOnce();
@@ -425,7 +424,6 @@ describe("gemini provider", () => {
           duration: "4s",
         },
       });
-      // A second attempt could bill a second clip.
       expect(options).toMatchObject({ maxRetries: 0 });
       expect(get).toHaveBeenCalledWith({ name: "files/ab-1" });
       expect(result.files).toEqual([

@@ -65,7 +65,6 @@ describe("usage log", () => {
   it("never throws on a write failure", async () => {
     const filePath = join(home, "afile");
     await writeFile(filePath, "x");
-    // An ancestor of the target is a file, so mkdir/append must fail (ENOTDIR).
     process.env.MULTIMODAL_MCP_HOME = join(filePath, "cant", "write");
     await expect(logUsage(rec())).resolves.toBeUndefined();
   });
@@ -77,7 +76,7 @@ describe("usage log", () => {
     await appendFile(usageLogPath(), "not json\n\n", "utf8");
 
     const all = await readUsage();
-    expect(all).toHaveLength(3); // junk + blank lines skipped
+    expect(all).toHaveLength(3);
 
     const mid = await readUsage({ since: "2026-06-10", until: "2026-06-20" });
     expect(mid).toHaveLength(1);
@@ -89,13 +88,12 @@ describe("usage log", () => {
     await logUsage(rec({ ts: "2026-06-15T23:59:00.000Z" }));
     await logUsage(rec({ ts: "2026-06-16T00:01:00.000Z" }));
     const upTo15 = await readUsage({ until: "2026-06-15" });
-    expect(upTo15).toHaveLength(2); // both of the 15th, not the 16th
+    expect(upTo15).toHaveLength(2);
   });
 
   it("normalizes a datetime bound to UTC for comparison", async () => {
     await logUsage(rec({ ts: "2026-06-15T09:00:00.000Z" }));
     await logUsage(rec({ ts: "2026-06-15T11:00:00.000Z" }));
-    // A bound with an explicit Z must compare chronologically, not by length.
     const after10 = await readUsage({ since: "2026-06-15T10:00:00Z" });
     expect(after10).toHaveLength(1);
     expect(after10[0]?.ts).toBe("2026-06-15T11:00:00.000Z");

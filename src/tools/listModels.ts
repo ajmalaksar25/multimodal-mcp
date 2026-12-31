@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { errorMessage } from "../lib/errors.js";
 import {
   type Capability,
   defaultFor,
-  effectiveCostTier,
   listModels,
+  mayBePaid,
   type ProviderModel,
   priceLabel,
   providerStatus,
@@ -115,9 +116,7 @@ export async function handleListModels(args: ListModelsArgs) {
       structuredContent: output,
     };
   } catch (error) {
-    return errorResult(
-      `list_models failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    return errorResult(`list_models failed: ${errorMessage(error)}`);
   }
 }
 
@@ -145,7 +144,6 @@ async function matching(models: ProviderModel[], args: ListModelsArgs) {
   const { capability, provider } = args;
   const words = (args.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   const ids = new Set(models.map(qualifiedId));
-  // A dated copy of a model that is also listed without the date.
   const isCopy = (id: string): boolean => {
     const undated = id.replace(/-(\d{4}-\d{2}-\d{2}|\d{2}-\d{4}|\d{3,4})$/, "");
     return undated !== id && ids.has(undated);
@@ -176,9 +174,5 @@ async function matching(models: ProviderModel[], args: ListModelsArgs) {
 
 function needsConfirmation(m: ProviderModel): boolean {
   if (m.capabilities.includes("video_generation")) return true;
-  const tier = effectiveCostTier(m);
-  return (
-    m.capabilities.includes("image_generation") &&
-    (tier === "paid" || tier === undefined)
-  );
+  return m.capabilities.includes("image_generation") && mayBePaid(m);
 }

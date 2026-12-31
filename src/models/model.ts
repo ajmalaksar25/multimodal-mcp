@@ -1,6 +1,3 @@
-// Provider-neutral model data types + cost helpers. No provider/SDK imports so
-// both the registry and individual connectors can depend on it without cycles.
-
 export type Capability =
   | "text"
   | "image_understanding"
@@ -28,7 +25,7 @@ export interface ModelPrice {
   perImage4K?: number;
   vertexRegionalRate?: number; // multiplier outside Vertex's global location
   perSecond?: number; // video billed per second of output
-  perVideo?: number; // video billed per clip
+  perVideo?: number;
   // Where the number came from, so a guess is never mistaken for authoritative:
   // "api" — the provider returned it; "overlay" — our maintained table;
   // "unknown" — no price known.
@@ -50,22 +47,16 @@ export interface ProviderModel {
   price?: ModelPrice;
 }
 
-// Stable, unambiguous identity used for deterministic routing and display.
 export function qualifiedId(m: Pick<ProviderModel, "id" | "provider">): string {
   return `${m.provider}:${m.id}`;
 }
 
-// The cost tier used for safety decisions (the confirm_paid gate + default
-// preference). A curated overlay `costTier` wins; otherwise a model with a
-// known (non-"unknown") price has verifiable cost and is treated as non-paid,
-// so API/overlay-priced models from providers that don't ship a tier aren't
-// over-gated. No tier and no price ⇒ undefined (cost unknown ⇒ gated).
-export function effectiveCostTier(
+export function mayBePaid(
   model: Pick<ProviderModel, "costTier" | "price">,
-): CostTier | undefined {
-  if (model.costTier != null) return model.costTier;
-  if (model.price && model.price.source !== "unknown") return "cheap";
-  return undefined;
+): boolean {
+  if (model.costTier != null) return model.costTier === "paid";
+  const hasKnownPrice = model.price && model.price.source !== "unknown";
+  return !hasKnownPrice;
 }
 
 export interface UsageCounts {
@@ -97,29 +88,29 @@ export function estimateCost(
     vertexLocation && vertexLocation !== "global"
       ? (p.vertexRegionalRate ?? 1)
       : 1;
-  // Rounded so stored and summed values stay free of float noise.
   return Number.isNaN(cost) ? undefined : Math.round(cost * rate * 1e9) / 1e9;
 }
 
-// NaN marks a count or price that is needed but missing.
+const UNKNOWN = Number.NaN;
+
 function costOf(p: ModelPrice, usage: UsageCounts): number {
   const { promptTokens, completionTokens, imageCount, imageTokens } = usage;
   if (p.perSecond != null) {
-    return p.perSecond * (usage.videoSeconds ?? Number.NaN);
+    return p.perSecond * (usage.videoSeconds ?? UNKNOWN);
   }
-  if (p.perVideo != null) return p.perVideo * (usage.videoCount ?? Number.NaN);
+  if (p.perVideo != null) return p.perVideo * (usage.videoCount ?? UNKNOWN);
 
   const perImage =
     (usage.imageSize === "4K" ? p.perImage4K : undefined) ??
     p.perImage ??
-    Number.NaN;
+    UNKNOWN;
   if (imageCount && p.per1MInput == null) return imageCount * perImage;
-  if (promptTokens == null) return Number.NaN;
+  if (promptTokens == null) return UNKNOWN;
   if (p.upToInputTokens != null && promptTokens > p.upToInputTokens) {
-    return Number.NaN;
+    return UNKNOWN;
   }
 
-  const at = (tokens: number, per1M = Number.NaN): number =>
+  const at = (tokens: number, per1M = UNKNOWN): number =>
     tokens === 0 ? 0 : (tokens / 1_000_000) * per1M;
   const cached = usage.cachedTokens ?? 0;
   const images = p.per1MImageInput != null ? (usage.imageInputTokens ?? 0) : 0;
@@ -129,7 +120,7 @@ function costOf(p: ModelPrice, usage: UsageCounts): number {
     at(cached, p.per1MCachedInput);
 
   if (p.per1MVideoOutput != null) {
-    const video = usage.videoTokens ?? Number.NaN;
+    const video = usage.videoTokens ?? UNKNOWN;
     return (
       input +
       at(video, p.per1MVideoOutput) +
@@ -150,10 +141,9 @@ function costOf(p: ModelPrice, usage: UsageCounts): number {
       at(usage.thoughtsTokens ?? 0, p.per1MOutput)
     );
   }
-  return input + at(completionTokens ?? Number.NaN, p.per1MOutput);
+  return input + at(completionTokens ?? UNKNOWN, p.per1MOutput);
 }
 
-// Compact human label of a model's price, or undefined if it has none.
 export function priceLabel(model: ProviderModel): string | undefined {
   const p = model.price;
   if (!p) return undefined;
@@ -170,11 +160,7 @@ export function priceLabel(model: ProviderModel): string | undefined {
   return parts.length > 0 ? parts.join(", ") : undefined;
 }
 
-// The newest model of the first family that has one, for picking a default that
-// is on offer today instead of naming a model that will be retired. A family is
-// a pattern whose first group is the version. A model with a known price goes
-// before a newer one without.
-export function newestOf(
+export function newestPricedFirst(
   families: RegExp[],
   models: ProviderModel[],
 ): ProviderModel | undefined {

@@ -253,7 +253,7 @@ pnpm run typecheck   # tsc --noEmit
 pnpm run build       # tsc → dist/
 ```
 
-`scripts/smoke.ts` and `scripts/smoke-image.ts` are live checks that hit the real API — run with `pnpm tsx scripts/smoke.ts` and a configured key.
+To check against the real API with a configured key, run the CLI from source, e.g. `pnpm exec tsx src/cli.ts text "say hi"`.
 
 ## License
 

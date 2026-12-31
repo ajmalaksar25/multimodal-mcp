@@ -1,22 +1,24 @@
 import { z } from "zod";
+import { errorMessage } from "../lib/errors.js";
 import {
   extensionFromMime,
   resolveOutputDir,
   timestampedFilename,
 } from "../lib/output.js";
-import { callModel, effectiveCostTier } from "../models/registry.js";
+import { callModel, mayBePaid } from "../models/registry.js";
 import {
+  AT_MOST,
   assertCapability,
   backendInput,
   errorResult,
   loadInlineImages,
-  PLANNED,
+  maxTextTokens,
   providerInput,
   recordCall,
   reserveBudget,
   resolveSelection,
   runReserved,
-  textTokens,
+  savedFiles,
   videoUsageOutput,
 } from "./shared.js";
 
@@ -147,12 +149,10 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       );
     }
 
-    // Video generation is always paid; gate unless the model is proven non-paid.
-    const tier = effectiveCostTier(model);
-    if ((tier == null || tier === "paid") && args.confirm_paid !== true) {
+    if (mayBePaid(model) && args.confirm_paid !== true) {
       return errorResult(
         `Video generation with ${model.id} is paid${
-          tier === "paid" ? " (paid tier)" : " (cost unverified)"
+          model.costTier === "paid" ? " (paid tier)" : " (cost unverified)"
         }. Re-call with confirm_paid: true to proceed.`,
       );
     }
@@ -164,14 +164,14 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
 
     const videoCount = args.n ?? 1;
     const videoSeconds =
-      videoCount * (args.duration_sec ?? PLANNED.videoSeconds);
+      videoCount * (args.duration_sec ?? AT_MOST.videoSeconds);
     const reservation = await reserveBudget(selected, {
       promptTokens:
-        textTokens(args.prompt) +
-        (inputImages?.length ?? 0) * PLANNED.imageTokens,
+        maxTextTokens(args.prompt) +
+        (inputImages?.length ?? 0) * AT_MOST.tokensPerImage,
       videoCount,
       videoSeconds,
-      videoTokens: videoSeconds * PLANNED.videoTokensPerSecond,
+      videoTokens: videoSeconds * AT_MOST.tokensPerVideoSecond,
     });
     if ("error" in reservation) return reservation.error;
 
@@ -209,18 +209,11 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       return { ...failed, content: [...failed.content, cost.block] };
     }
 
-    const summary =
-      result.files.length === 1
-        ? `Generated 1 video: ${result.files[0]?.path}`
-        : `Generated ${result.files.length} videos:\n${result.files
-            .map((f, i) => `  ${i + 1}. ${f.path}`)
-            .join("\n")}`;
-
     return {
       content: [
         {
           type: "text" as const,
-          text: result.text ? `${summary}\n\n${result.text}` : summary,
+          text: savedFiles("video", result.files, result.text),
         },
         cost.block,
       ],
@@ -234,8 +227,6 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       },
     };
   } catch (error) {
-    return errorResult(
-      `generate_video failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    return errorResult(`generate_video failed: ${errorMessage(error)}`);
   }
 }

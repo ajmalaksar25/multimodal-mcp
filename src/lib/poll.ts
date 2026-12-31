@@ -1,6 +1,3 @@
-// Poll a long-running operation to completion. Shared by every async provider
-// flow (Gemini Files-API processing, Veo video generation, future job APIs) so
-// the submit→poll→done shape lives in one place. Native — no dependency.
 export interface PollOptions {
   intervalMs: number;
   timeoutMs: number;

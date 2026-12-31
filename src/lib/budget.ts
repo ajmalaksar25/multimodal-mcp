@@ -3,20 +3,14 @@ import { appendFile, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { configDir } from "./credentials.js";
 import { dailyBudgetUsd } from "./env.js";
+import { errorMessage } from "./errors.js";
 import { loggingDisabled } from "./usage.js";
 
-// Today's spend (UTC), shared by every process that uses this home folder. The
-// file holds amounts only, so it is also kept when usage logging is off.
-//
-// It is append-only and needs no lock: appends land in one order, and reading
-// the lines in that order gives every process the same answer to which calls
-// fit the budget. A process that dies during a call leaves its hold, which
-// counts until the day ends.
 interface Entry {
   id?: string;
-  hold?: number; // asks to start a call that may cost this much...
-  budget?: number; // ...under this budget
-  usd?: number; // what a call cost; ends the hold with the same id
+  hold?: number;
+  budget?: number;
+  usd?: number;
 }
 
 function todaysFile(): string {
@@ -24,11 +18,11 @@ function todaysFile(): string {
   return join(configDir(), `spend-${day}.jsonl`);
 }
 
+const onItsOwnLine = (entry: Entry): string => `\n${JSON.stringify(entry)}\n`;
+
 async function append(file: string, entry: Entry): Promise<void> {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  // The line break comes first too, so a line cut short by a full disk can't
-  // swallow this one.
-  await appendFile(file, `\n${JSON.stringify(entry)}\n`, { mode: 0o600 });
+  await appendFile(file, onItsOwnLine(entry), { mode: 0o600 });
   await deleteOlderFiles(file).catch(() => {});
 }
 
@@ -37,7 +31,7 @@ const isAmount = (n: unknown): n is number =>
 
 interface Ledger {
   spent: number;
-  holds: Map<string, number>; // calls in progress
+  holds: Map<string, number>;
 }
 
 const total = ({ spent, holds }: Ledger): number =>
@@ -59,7 +53,8 @@ async function readLedger(file: string): Promise<Ledger> {
     }
     const { id, hold, budget, usd } = entry ?? {};
     if (id && isAmount(hold) && isAmount(budget)) {
-      if (total(ledger) < budget) ledger.holds.set(id, hold);
+      const earlierCallsLeaveRoom = total(ledger) < budget;
+      if (earlierCallsLeaveRoom) ledger.holds.set(id, hold);
     } else if (isAmount(usd)) {
       if (id) ledger.holds.delete(id);
       ledger.spent += usd;
@@ -78,14 +73,9 @@ async function deleteOlderFiles(current: string): Promise<void> {
 }
 
 export interface Reservation {
-  // Records what the call cost. Leave it out when that is unknown: the estimate
-  // then counts as spent.
   settle(costUsd?: number): Promise<void>;
 }
 
-// Sets `estimate` aside for a call before it is made. Refused once today's
-// spend, with calls in progress counted at their estimates, reaches
-// DAILY_BUDGET_USD. Without a budget nothing is refused.
 export async function reserve(
   estimate: number | undefined,
   modelName: string,
@@ -113,7 +103,7 @@ export async function reserve(
     ledger = await readLedger(file);
   } catch (error) {
     return {
-      refused: `DAILY_BUDGET_USD is set but today's spend can't be tracked: ${error instanceof Error ? error.message : String(error)}`,
+      refused: `DAILY_BUDGET_USD is set but today's spend can't be tracked: ${errorMessage(error)}`,
     };
   }
   if (!ledger.holds.has(id)) {
@@ -127,13 +117,11 @@ export async function reserve(
   }
   return {
     async settle(costUsd = estimate) {
-      // If this fails the hold stays, so the call still counts.
       await append(file, { id, usd: costUsd }).catch(() => {});
     },
   };
 }
 
-// Null when no DAILY_BUDGET_USD is set.
 export async function budgetStatus() {
   const budget = dailyBudgetUsd();
   if (budget === undefined) return null;

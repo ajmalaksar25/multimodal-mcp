@@ -23,7 +23,7 @@ let outside: string;
 beforeEach(async () => {
   tmp = await realpath(await mkdtemp(join(tmpdir(), "mmcp-access-")));
   inside = join(tmp, "allowed");
-  outside = join(tmp, "allowed-not"); // shares the allowed folder's prefix
+  outside = join(tmp, "allowed-not");
   for (const dir of [inside, outside]) {
     await mkdir(dir);
     await writeFile(join(dir, "a.png"), PNG);
@@ -80,7 +80,6 @@ describe("MULTIMODAL_MCP_ALLOWED_DIRS", () => {
     );
     await symlink(join(tmp, "gone"), join(inside, "dangling"), "junction");
     await expect(permittedPath(join(inside, "dangling"))).rejects.toThrow();
-    // The caller gets the target, so moving the link later changes nothing.
     await symlink(join(inside), join(inside, "own"), "junction");
     expect(await permittedPath(join(inside, "own", "a.png"))).toBe(
       join(inside, "a.png"),

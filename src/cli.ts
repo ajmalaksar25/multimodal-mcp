@@ -2,7 +2,6 @@
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { parseArgs } from "node:util";
-import { detectAudioMimeType } from "./lib/audio.js";
 import { budgetStatus } from "./lib/budget.js";
 import {
   type Credentials,
@@ -13,8 +12,9 @@ import {
   saveCredentials,
 } from "./lib/credentials.js";
 import { startDashboard } from "./lib/dashboard.js";
-import { dailyBudgetUsd } from "./lib/env.js";
-import { detectImageMimeType } from "./lib/image.js";
+import { type Backend, dailyBudgetUsd, defaultBackend } from "./lib/env.js";
+import { errorMessage } from "./lib/errors.js";
+import { detectMime } from "./lib/media.js";
 import { openBrowser } from "./lib/open.js";
 import { isEntryPoint } from "./lib/paths.js";
 import {
@@ -23,18 +23,13 @@ import {
   loggingDisabled,
   readUsage,
 } from "./lib/usage.js";
-import { detectVideoMimeType } from "./lib/video.js";
 import {
   type Capability,
   listModels,
   priceLabel,
   qualifiedId,
 } from "./models/registry.js";
-import {
-  type Backend,
-  defaultBackend,
-  validateBackend,
-} from "./providers/gemini.js";
+import { validateBackend } from "./providers/gemini.js";
 import { runStdioServer } from "./server.js";
 import { handleAnalyzeAudio } from "./tools/analyzeAudio.js";
 import { handleAnalyzeImage } from "./tools/analyzeImage.js";
@@ -43,7 +38,7 @@ import { handleGenerateImage } from "./tools/generateImage.js";
 import { handleGenerateText } from "./tools/generateText.js";
 import { handleGenerateVideo } from "./tools/generateVideo.js";
 
-const HELP = `multimodal-mcp — Google multimodal models for agents and the terminal
+const HELP = `multimodal-mcp — Gemini, Vertex AI and OpenAI models for agents and the terminal
 
 Usage:
   multimodal-mcp <command> [options]
@@ -82,13 +77,9 @@ Set DAILY_BUDGET_USD to refuse model calls once today's estimated spend reaches 
 
 interface CliResult {
   content?: Array<{ type: string; text: string }>;
-  structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }
 
-// Thrown to abort a command. We set exitCode and unwind to main()'s catch
-// rather than process.exit() so in-flight sockets close cleanly — a hard
-// process.exit() mid-request trips a libuv assertion on Windows.
 class CliExit extends Error {}
 
 function fail(message: string): never {
@@ -97,8 +88,6 @@ function fail(message: string): never {
   throw new CliExit(message);
 }
 
-// The answer goes to stdout; what the call cost goes to stderr, so piping the
-// answer still gets only the answer.
 export function emit(result: CliResult): void {
   const [answer, cost] = result.content ?? [];
   if (result.isError) {
@@ -114,10 +103,6 @@ export function asBackend(value: string | undefined): Backend | undefined {
   fail(`Invalid --backend: ${value}. Use "gemini" or "vertex".`);
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function safeLoad(): Credentials {
   try {
     return loadStoredCredentials();
@@ -126,7 +111,6 @@ function safeLoad(): Credentials {
   }
 }
 
-// Live auth/connectivity check with a friendly ✓/✗ line (never throws).
 async function verifyBackend(backend: Backend): Promise<boolean> {
   process.stdout.write(`Verifying ${backend} access… `);
   try {
@@ -147,8 +131,6 @@ async function readAllStdinLines(): Promise<string[]> {
 
 const AISTUDIO_KEY_URL = "https://aistudio.google.com/app/apikey";
 
-// Shared by `login` and `setup`: ask for the backend and its credentials, store
-// them encrypted, and return the backend to verify.
 export async function promptAndSave(
   prompts: Prompter,
   offerKeyPage: boolean,
@@ -202,9 +184,8 @@ export async function promptAndSave(
 }
 
 async function askForCredentials(offerKeyPage: boolean): Promise<Backend> {
-  // Interactive: readline with hidden secret entry. Piped: read all of stdin
-  // once and answer prompts in order (buffered-line races make sequential
-  // readline questions unreliable on a non-TTY stream).
+  // Buffered-line races make sequential readline questions unreliable on a
+  // non-TTY stream.
   const interactive = process.stdin.isTTY === true;
   if (!interactive) {
     console.log("No terminal: reading the answers from stdin, one per line.");
@@ -302,12 +283,12 @@ async function cmdText(prompt: string, values: Values): Promise<void> {
   if (!prompt)
     fail("Usage: multimodal-mcp text <prompt> [--model m] [--backend b]");
   emit(
-    (await handleGenerateText({
+    await handleGenerateText({
       prompt,
       model: values.model,
       provider: values.provider,
       backend: asBackend(values.backend),
-    })) as CliResult,
+    }),
   );
 }
 
@@ -321,7 +302,6 @@ export async function cmdAnalyze(
       "Usage: multimodal-mcp analyze <file|url>... [--prompt p] [--model m] [--backend b]",
     );
   }
-  // Several files must be of one kind: the first one picks the tool.
   const input = more.length > 0 ? files : file;
   const common = {
     prompt: values.prompt,
@@ -329,34 +309,23 @@ export async function cmdAnalyze(
     provider: values.provider,
     backend: asBackend(values.backend),
   };
-  let result: CliResult;
-  if (detectImageMimeType(file)) {
-    result = (await handleAnalyzeImage({
-      image: input,
-      ...common,
-    })) as CliResult;
-  } else if (detectAudioMimeType(file)) {
-    result = (await handleAnalyzeAudio({
-      audio: input,
-      ...common,
-    })) as CliResult;
-  } else if (detectVideoMimeType(file)) {
-    result = (await handleAnalyzeVideo({
-      video: input,
-      ...common,
-    })) as CliResult;
+  if (detectMime(file, "image")) {
+    emit(await handleAnalyzeImage({ image: input, ...common }));
+  } else if (detectMime(file, "audio")) {
+    emit(await handleAnalyzeAudio({ audio: input, ...common }));
+  } else if (detectMime(file, "video")) {
+    emit(await handleAnalyzeVideo({ video: input, ...common }));
   } else {
     fail(
       `Unsupported file type by extension: ${file}. Supported: image, audio, or video. Use the MCP tools with mime_type to override.`,
     );
   }
-  emit(result);
 }
 
 async function cmdGenerate(prompt: string, values: Values): Promise<void> {
   if (!prompt)
     fail("Usage: multimodal-mcp generate <prompt> [--ref path]... [options]");
-  const result = (await handleGenerateImage({
+  const result = await handleGenerateImage({
     prompt,
     model: values.model,
     provider: values.provider,
@@ -366,7 +335,7 @@ async function cmdGenerate(prompt: string, values: Values): Promise<void> {
     aspect_ratio: values.aspect,
     image_size: values.size,
     confirm_paid: values["confirm-paid"] ? true : undefined,
-  })) as CliResult;
+  });
   emit(result);
 }
 
@@ -377,7 +346,7 @@ async function cmdVideo(prompt: string, values: Values): Promise<void> {
   if (duration !== undefined && !Number.isFinite(duration)) {
     fail(`Invalid --duration: ${values.duration}`);
   }
-  const result = (await handleGenerateVideo({
+  const result = await handleGenerateVideo({
     prompt,
     model: values.model,
     provider: values.provider,
@@ -390,7 +359,7 @@ async function cmdVideo(prompt: string, values: Values): Promise<void> {
     negative_prompt: values.negative,
     generate_audio: values.audio ? true : undefined,
     confirm_paid: values["confirm-paid"] ? true : undefined,
-  })) as CliResult;
+  });
   emit(result);
 }
 
@@ -471,14 +440,11 @@ async function cmdDashboard(values: Values): Promise<void> {
     fail(`Invalid --port: ${values.port}`);
   }
   await startDashboard({ port, open: Boolean(values.open) });
-  // The HTTP server keeps the process alive until Ctrl+C.
 }
 
 const MCP_ADD_HINT =
   "claude mcp add --scope user multimodal -- npx -y @ajmalaksar/multimodal-mcp serve";
 
-// Guided first-run: pick a backend, (for gemini) open the key page + paste,
-// store encrypted, verify access, and print the MCP-registration line.
 async function cmdSetup(): Promise<void> {
   const ok = await verifyBackend(await askForCredentials(true));
   console.log(
@@ -494,23 +460,15 @@ async function cmdSetup(): Promise<void> {
 async function cmdDoctor(values: Values): Promise<void> {
   const backend = asBackend(values.backend) ?? defaultBackend();
   const stored = safeLoad();
-  const geminiSrc = process.env.GEMINI_API_KEY
-    ? "env"
-    : stored.GEMINI_API_KEY
-      ? "stored"
-      : "none";
-  const openaiSrc = process.env.OPENAI_API_KEY
-    ? "env"
-    : stored.OPENAI_API_KEY
-      ? "stored"
-      : "none";
+  const source = (key: keyof Credentials): string =>
+    process.env[key] ? "env" : stored[key] ? "stored" : "none";
   const project = process.env.GCP_PROJECT_ID || stored.GCP_PROJECT_ID;
   const budget = dailyBudgetUsd();
   console.log("multimodal-mcp doctor");
   console.log(`  config dir:      ${configDir()}`);
   console.log(`  default backend: ${defaultBackend()}`);
-  console.log(`  gemini key:      ${geminiSrc}`);
-  console.log(`  openai key:      ${openaiSrc}`);
+  console.log(`  gemini key:      ${source("GEMINI_API_KEY")}`);
+  console.log(`  openai key:      ${source("OPENAI_API_KEY")}`);
   console.log(`  vertex project:  ${project ?? "none"}`);
   console.log(`  usage logging:   ${loggingDisabled() ? "off" : "on"}`);
   console.log(`  daily budget:    ${budget != null ? `$${budget}` : "none"}`);
@@ -558,7 +516,7 @@ async function main(): Promise<void> {
   }
 
   switch (cmd) {
-    case undefined: // launched by an MCP host over stdio (no TTY)
+    case undefined:
     case "serve":
       await runStdioServer();
       break;
@@ -601,11 +559,10 @@ async function main(): Promise<void> {
   }
 }
 
-// Only run when invoked directly (as the bin), not when imported by tests.
 if (isEntryPoint(import.meta.url)) {
   main().catch((err) => {
-    if (err instanceof CliExit) return; // message already printed, exitCode set
-    console.error(err instanceof Error ? err.message : String(err));
+    if (err instanceof CliExit) return;
+    console.error(errorMessage(err));
     process.exitCode = 1;
   });
 }

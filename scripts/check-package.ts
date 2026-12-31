@@ -1,6 +1,3 @@
-// Starts an installed copy of the package the way an MCP client does and lists
-// its tools: `tsx scripts/check-package.ts <path to the multimodal-mcp command>`.
-// Needs no key and calls no model.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 

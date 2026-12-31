@@ -33,8 +33,6 @@ import {
 } from "./tools/getUsageStats.js";
 import { handleListModels, listModelsConfig } from "./tools/listModels.js";
 
-// Single source of truth for the version: read package.json at runtime so the
-// reported MCP server version can never drift from the published package.
 const { version } = createRequire(import.meta.url)("../package.json") as {
   version: string;
 };
@@ -45,36 +43,25 @@ export function createServer(): McpServer {
     version,
   });
 
-  server.registerTool("list_models", listModelsConfig, async (args) =>
-    handleListModels(args),
+  server.registerTool("list_models", listModelsConfig, handleListModels);
+  server.registerTool("generate_text", generateTextConfig, handleGenerateText);
+  server.registerTool("analyze_audio", analyzeAudioConfig, handleAnalyzeAudio);
+  server.registerTool("analyze_image", analyzeImageConfig, handleAnalyzeImage);
+  server.registerTool("analyze_video", analyzeVideoConfig, handleAnalyzeVideo);
+  server.registerTool(
+    "generate_image",
+    generateImageConfig,
+    handleGenerateImage,
   );
-
-  server.registerTool("generate_text", generateTextConfig, async (args) =>
-    handleGenerateText(args),
+  server.registerTool(
+    "generate_video",
+    generateVideoConfig,
+    handleGenerateVideo,
   );
-
-  server.registerTool("analyze_audio", analyzeAudioConfig, async (args) =>
-    handleAnalyzeAudio(args),
-  );
-
-  server.registerTool("analyze_image", analyzeImageConfig, async (args) =>
-    handleAnalyzeImage(args),
-  );
-
-  server.registerTool("analyze_video", analyzeVideoConfig, async (args) =>
-    handleAnalyzeVideo(args),
-  );
-
-  server.registerTool("generate_image", generateImageConfig, async (args) =>
-    handleGenerateImage(args),
-  );
-
-  server.registerTool("generate_video", generateVideoConfig, async (args) =>
-    handleGenerateVideo(args),
-  );
-
-  server.registerTool("get_usage_stats", getUsageStatsConfig, async (args) =>
-    handleGetUsageStats(args),
+  server.registerTool(
+    "get_usage_stats",
+    getUsageStatsConfig,
+    handleGetUsageStats,
   );
 
   return server;
@@ -89,8 +76,6 @@ export async function runStdioServer(): Promise<void> {
   await server.connect(transport);
 }
 
-// Auto-start only when invoked directly (node dist/server.js); importing this
-// module from the CLI must not spawn a second server.
 if (isEntryPoint(import.meta.url)) {
   runStdioServer().catch((err) => {
     console.error(

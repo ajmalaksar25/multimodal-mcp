@@ -1,22 +1,24 @@
 import { z } from "zod";
+import { errorMessage } from "../lib/errors.js";
 import {
   extensionFromMime,
   resolveOutputDir,
   timestampedFilename,
 } from "../lib/output.js";
-import { callModel, effectiveCostTier } from "../models/registry.js";
+import { callModel, mayBePaid } from "../models/registry.js";
 import {
+  AT_MOST,
   assertCapability,
   backendInput,
   errorResult,
   loadInlineImages,
-  PLANNED,
+  maxTextTokens,
   providerInput,
   recordCall,
   reserveBudget,
   resolveSelection,
   runReserved,
-  textTokens,
+  savedFiles,
   usageOutput,
 } from "./shared.js";
 
@@ -165,14 +167,9 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
     );
     if (capError) return capError;
 
-    // Gate paid models and any model whose cost we can't verify, so an expensive
-    // or off-catalog model can't run up spend silently. A model with an
-    // authoritative/overlay price counts as verifiable (effectiveCostTier), so
-    // API-priced models from other providers aren't needlessly gated.
-    const tier = effectiveCostTier(model);
-    if ((tier == null || tier === "paid") && args.confirm_paid !== true) {
+    if (mayBePaid(model) && args.confirm_paid !== true) {
       return errorResult(
-        tier === "paid"
+        model.costTier === "paid"
           ? `Model ${model.id} is in the 'paid' cost tier. Re-call with confirm_paid: true to proceed.`
           : `Model ${model.id} has no verified cost. Re-call with confirm_paid: true to proceed.`,
       );
@@ -183,17 +180,16 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       ? await loadInlineImages(args.input_images)
       : undefined;
 
-    const inputTokens = (inputImages?.length ?? 0) * PLANNED.imageTokens;
+    const inputTokens = (inputImages?.length ?? 0) * AT_MOST.tokensPerImage;
     const imageCount = args.n ?? 1;
     const reservation = await reserveBudget(selected, {
-      promptTokens: textTokens(args.prompt) + inputTokens,
+      promptTokens: maxTextTokens(args.prompt) + inputTokens,
       imageInputTokens: inputTokens,
       imageCount,
       imageSize: args.image_size,
-      // Only for a model that has no price per image.
       imageTokens:
         model.price?.perImage == null
-          ? imageCount * PLANNED.imageTokens
+          ? imageCount * AT_MOST.tokensPerImage
           : undefined,
     });
     if ("error" in reservation) return reservation.error;
@@ -236,18 +232,11 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       return { ...failed, content: [...failed.content, cost.block] };
     }
 
-    const summary =
-      result.files.length === 1
-        ? `Generated 1 image: ${result.files[0]?.path}`
-        : `Generated ${result.files.length} images:\n${result.files
-            .map((f, i) => `  ${i + 1}. ${f.path}`)
-            .join("\n")}`;
-
     return {
       content: [
         {
           type: "text" as const,
-          text: result.text ? `${summary}\n\n${result.text}` : summary,
+          text: savedFiles("image", result.files, result.text),
         },
         cost.block,
       ],
@@ -261,8 +250,6 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       },
     };
   } catch (error) {
-    return errorResult(
-      `generate_image failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    return errorResult(`generate_image failed: ${errorMessage(error)}`);
   }
 }

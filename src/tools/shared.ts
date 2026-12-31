@@ -2,8 +2,14 @@ import { z } from "zod";
 import { permittedFile } from "../lib/access.js";
 import { type Reservation, reserve } from "../lib/budget.js";
 import { vertexLocation } from "../lib/env.js";
-import { detectImageMimeType } from "../lib/image.js";
-import { mediaKind, openMedia, toBase64 } from "../lib/media.js";
+import { errorMessage } from "../lib/errors.js";
+import {
+  detectMime,
+  type MediaKind,
+  mediaKind,
+  openMedia,
+  toBase64,
+} from "../lib/media.js";
 import { isUrl } from "../lib/paths.js";
 import { logUsage } from "../lib/usage.js";
 import {
@@ -26,7 +32,6 @@ export function errorResult(message: string) {
   };
 }
 
-// The capabilities a tool uses, and which tool that is.
 export const TOOL_FOR: Partial<Record<Capability, string>> = {
   text: "generate_text",
   image_generation: "generate_image",
@@ -36,17 +41,15 @@ export const TOOL_FOR: Partial<Record<Capability, string>> = {
   video_understanding: "analyze_video",
 };
 
-// Guard against routing a model into the wrong modality (e.g. a video model
-// into generate_image). Only asserts when the model's capabilities are known;
-// an unknown passed-through id (empty capabilities) is left for the provider to
-// validate. Returns an errorResult to return early, or null to proceed.
 export function assertCapability(
   model: ProviderModel,
   capability: Capability,
   tool: string,
 ): ReturnType<typeof errorResult> | null {
-  if (model.capabilities.length === 0) return null;
-  if (model.capabilities.includes(capability)) return null;
+  const capabilitiesUnknown = model.capabilities.length === 0;
+  if (capabilitiesUnknown || model.capabilities.includes(capability)) {
+    return null;
+  }
   const tools = [
     ...new Set(model.capabilities.map((c) => TOOL_FOR[c]).filter(Boolean)),
   ];
@@ -58,22 +61,18 @@ export function assertCapability(
   );
 }
 
-// High guesses for what a call will use, for the counts not known before it.
-export const PLANNED = {
-  outputTokens: 65_536, // the most Gemini models return, thinking included
-  imageTokens: 10_000, // per image, read or made
-  mediaTokens: 1_000_000, // audio and video of unknown length...
-  bytesPerMediaToken: 10, // ...or fewer for a small file
+export const AT_MOST = {
+  outputTokens: 65_536,
+  tokensPerImage: 10_000,
+  mediaTokens: 1_000_000,
+  mediaTokensPerByte: 0.1,
   videoSeconds: 15,
-  videoTokensPerSecond: 6_000, // Gemini Omni at 720p
+  tokensPerVideoSecond: 6_000,
 };
 
-export const textTokens = (...texts: Array<string | undefined>): number =>
-  Buffer.byteLength(texts.join("")); // a token is at least one byte
+export const maxTextTokens = (...texts: Array<string | undefined>): number =>
+  Buffer.byteLength(texts.join(""));
 
-// Sets the expected cost of a call aside in the daily budget. Returns the
-// reservation, or an errorResult to return early when the budget is used up or
-// the model has no known price.
 export async function reserveBudget(
   { provider, model }: Selection,
   planned: UsageCounts,
@@ -92,8 +91,6 @@ export async function reserveBudget(
     : reserved;
 }
 
-// Runs a reserved call. A failed one costs nothing, unless the provider had
-// already taken the job.
 export async function runReserved<T>(
   reservation: Reservation,
   call: () => Promise<T>,
@@ -118,9 +115,20 @@ function costOfCall(
   );
 }
 
-// Tool input for choosing a provider. Free-form (providers are pluggable); an
-// unknown value yields a clear error at resolution time. `backend` is the
-// deprecated pre-0.2.0 name, kept as an alias.
+export function savedFiles(
+  noun: string,
+  files: Array<{ path: string }>,
+  text?: string,
+): string {
+  const [first, ...more] = files;
+  const list = files.map((f, i) => `  ${i + 1}. ${f.path}`).join("\n");
+  const summary =
+    more.length === 0
+      ? `Generated 1 ${noun}: ${first?.path}`
+      : `Generated ${files.length} ${noun}s:\n${list}`;
+  return text ? `${summary}\n\n${text}` : summary;
+}
+
 export const providerInput = z
   .string()
   .optional()
@@ -133,8 +141,6 @@ export const backendInput = z
   .optional()
   .describe("Deprecated alias for `provider`.");
 
-// Resolve provider+model for a tool call (honoring `provider`/`backend` alias),
-// or return an errorResult the caller should return as-is.
 export async function resolveSelection(
   args: { model?: string; provider?: string; backend?: string },
   capability: Capability,
@@ -158,7 +164,6 @@ const tokenCounts = {
   videoTokens: z.number().optional(),
 };
 
-// Output fields every model-calling tool shares.
 export const usageOutput = {
   usage: z.object(tokenCounts).optional(),
   cost_usd: z
@@ -179,8 +184,6 @@ export const videoUsageOutput = {
     .optional(),
 };
 
-// Settles and logs a call, and returns what it cost: `fields` for structuredContent, and
-// `block`, a second content block so the answer in the first stays as it was.
 export async function recordCall(call: {
   tool: string;
   providerId: string;
@@ -201,7 +204,7 @@ export async function recordCall(call: {
     ts: new Date().toISOString(),
     tool,
     model: model.id,
-    backend: providerId, // the log's name for the serving provider
+    backend: providerId,
     promptTokens: usage?.promptTokens,
     completionTokens: usage?.completionTokens,
     imageCount,
@@ -242,17 +245,17 @@ function unknownCostNote(
     : `price unknown for ${model.id}${model.price?.upToInputTokens ? " with a prompt this long" : ""}`;
 }
 
+const VIDEO_PROCESSING_TIMEOUT_MS = 15 * 60_000;
+
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-// Load local image files as base64 inline parts for image-to-image generation.
-// Throws on a missing file or unsupported type (the caller's try/catch reports it).
 export async function loadInlineImages(
   paths: string[],
 ): Promise<Array<{ data: string; mimeType: string }>> {
   const images: Array<{ data: string; mimeType: string }> = [];
   for (const p of paths) {
     const filePath = await permittedFile(p, "Reference image");
-    const mimeType = detectImageMimeType(filePath);
+    const mimeType = detectMime(filePath, "image");
     if (!mimeType) {
       throw new Error(
         `Unsupported reference image type: ${filePath}. Supported: jpg, png, webp, gif, heic, heif.`,
@@ -274,29 +277,18 @@ export interface MediaAnalysisArgs {
   backend?: string;
 }
 
-export interface MediaAnalysisSpec {
-  toolName: string;
-  mediaNoun: string;
-  capability: Capability;
-  supportedHint: string;
-  detectMime: (filePath: string) => string | null;
-  inlineThresholdBytes: number;
-  processingTimeoutMs?: number;
-  defaultPrompt: string;
-}
-
-// Shared body for analyze_audio / analyze_image / analyze_video: resolve the
-// paths and URLs, detect mime types, pick a provider+model, then hand off.
-export async function runMediaAnalysis(
+async function runMediaAnalysis(
   inputs: string[],
   args: MediaAnalysisArgs,
-  spec: MediaAnalysisSpec,
+  { kind, supportedHint, defaultPrompt }: AnalyzeToolSpec,
 ) {
+  const tool = `analyze_${kind}`;
+  const capability: Capability = `${kind}_understanding`;
   let servedBy = "";
   try {
     if (args.mime_type && !mediaKind(args.mime_type)) {
       return errorResult(
-        `Invalid mime_type: ${args.mime_type}. Use an image, audio or video type, e.g. for ${spec.supportedHint}.`,
+        `Invalid mime_type: ${args.mime_type}. Use an image, audio or video type, e.g. for ${supportedHint}.`,
       );
     }
     const media: MediaInput[] = [];
@@ -304,50 +296,50 @@ export async function runMediaAnalysis(
       const url = isUrl(input);
       const filePath = url
         ? input
-        : await permittedFile(input, `${cap(spec.mediaNoun)} file`);
-      const mimeType = args.mime_type ?? spec.detectMime(filePath);
+        : await permittedFile(input, `${cap(kind)} file`);
+      const mimeType = args.mime_type ?? detectMime(filePath, kind);
       if (!mimeType) {
         return errorResult(
-          `Could not detect ${spec.mediaNoun} mime type from extension${inputs.length > 1 || url ? ` of ${filePath}` : ""}. Supported: ${spec.supportedHint}. Pass mime_type explicitly to override.`,
+          `Could not detect ${kind} mime type from extension${inputs.length > 1 || url ? ` of ${filePath}` : ""}. Supported: ${supportedHint}. Pass mime_type explicitly to override.`,
         );
       }
       const data = url ? undefined : await openMedia(filePath, mimeType);
       media.push({ filePath, mimeType, data });
     }
     const [first, ...more] = media;
-    if (!first) return errorResult(`No ${spec.mediaNoun} given.`);
+    if (!first) return errorResult(`No ${kind} given.`);
 
-    const selected = await resolveSelection(args, spec.capability);
+    const selected = await resolveSelection(args, capability);
     if ("error" in selected) return selected.error;
     const { provider, model } = selected;
     servedBy = provider.id;
 
-    const prompt = args.prompt ?? spec.defaultPrompt;
+    const prompt = args.prompt ?? defaultPrompt;
     const reservation = await reserveBudget(selected, {
       promptTokens: media.reduce(
         (sum, { mimeType, data }) =>
           sum +
           (mediaKind(mimeType) === "image"
-            ? PLANNED.imageTokens
+            ? AT_MOST.tokensPerImage
             : Math.min(
-                PLANNED.mediaTokens,
-                (data?.size ?? Infinity) / PLANNED.bytesPerMediaToken,
+                AT_MOST.mediaTokens,
+                (data?.size ?? Infinity) * AT_MOST.mediaTokensPerByte,
               )),
-        textTokens(prompt),
+        maxTextTokens(prompt),
       ),
-      completionTokens: args.max_output_tokens ?? PLANNED.outputTokens,
+      completionTokens: args.max_output_tokens ?? AT_MOST.outputTokens,
     });
     if ("error" in reservation) return reservation.error;
 
-    const result = await callModel(selected, spec.capability, () =>
+    const result = await callModel(selected, capability, () =>
       runReserved(reservation, () =>
         provider.analyzeMedia({
           model: model.id,
           ...first,
           more: more.length > 0 ? more : undefined,
           prompt,
-          inlineThresholdBytes: spec.inlineThresholdBytes,
-          processingTimeoutMs: spec.processingTimeoutMs,
+          processingTimeoutMs:
+            kind === "video" ? VIDEO_PROCESSING_TIMEOUT_MS : undefined,
           temperature: args.temperature,
           maxOutputTokens: args.max_output_tokens,
         }),
@@ -355,7 +347,7 @@ export async function runMediaAnalysis(
     );
 
     const cost = await recordCall({
-      tool: spec.toolName,
+      tool,
       providerId: provider.id,
       model,
       reservation,
@@ -390,47 +382,37 @@ export async function runMediaAnalysis(
   } catch (error) {
     const context =
       servedBy && inputs.some(isUrl) ? ` (URL input, ${servedBy} backend)` : "";
-    return errorResult(
-      `${spec.toolName} failed${context}: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    return errorResult(`${tool} failed${context}: ${errorMessage(error)}`);
   }
 }
 
 export interface AnalyzeToolSpec {
-  toolName: string;
-  title: string;
-  mediaKey: string; // input arg name: "image" | "audio" | "video"
-  mediaNoun: string;
-  capability: Capability;
+  kind: MediaKind;
   supportedHint: string;
   mimeExample: string;
   description: string;
-  pathDescribe: string;
   promptDescribe: string;
   defaultPrompt: string;
-  detectMime: (filePath: string) => string | null;
-  inlineThresholdBytes: number;
-  processingTimeoutMs?: number;
 }
 
-// Builds the MCP tool config + handler for analyze_image/audio/video, which
-// differ only by media type. The three tool files are thin specs over this.
 export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
+  const { kind } = spec;
+  const title = `Analyze ${cap(kind)}`;
   const config = {
-    title: spec.title,
+    title,
     description: spec.description,
     inputSchema: {
-      [spec.mediaKey]: z
+      [kind]: z
         .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
         .describe(
-          `${spec.pathDescribe} Or an http(s) URL, which the provider fetches (public only). Pass an array to ask one question about several.`,
+          `Absolute path to a local ${kind} file. Supported: ${spec.supportedHint}. Or an http(s) URL, which the provider fetches (public only). Pass an array to ask one question about several.`,
         ),
       prompt: z.string().optional().describe(spec.promptDescribe),
       model: z
         .string()
         .optional()
         .describe(
-          `Model id (optionally 'provider:nativeId'). Defaults to a cheap ${spec.mediaNoun}-capable model.`,
+          `Model id (optionally 'provider:nativeId'). Defaults to a cheap ${kind}-capable model.`,
         ),
       mime_type: z
         .string()
@@ -456,7 +438,7 @@ export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
       ...usageOutput,
     },
     annotations: {
-      title: spec.title,
+      title,
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
@@ -465,16 +447,7 @@ export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
   };
 
   const handle = (args: MediaAnalysisArgs & Record<string, unknown>) =>
-    runMediaAnalysis([args[spec.mediaKey] ?? ""].flat().map(String), args, {
-      toolName: spec.toolName,
-      mediaNoun: spec.mediaNoun,
-      capability: spec.capability,
-      supportedHint: spec.supportedHint,
-      detectMime: spec.detectMime,
-      inlineThresholdBytes: spec.inlineThresholdBytes,
-      processingTimeoutMs: spec.processingTimeoutMs,
-      defaultPrompt: spec.defaultPrompt,
-    });
+    runMediaAnalysis([args[kind] ?? ""].flat().map(String), args, spec);
 
   return { config, handle };
 }

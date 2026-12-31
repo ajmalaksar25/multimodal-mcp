@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mediaKind, openMedia } from "../src/lib/media.js";
+import { detectMime, mediaKind, openMedia } from "../src/lib/media.js";
 import * as gemini from "../src/providers/gemini.js";
 import { handleAnalyzeImage } from "../src/tools/analyzeImage.js";
 import { handleGenerateImage } from "../src/tools/generateImage.js";
@@ -31,6 +31,55 @@ const check = async (head: string | Buffer, mimeType: string) => {
     (error: Error) => error.message,
   );
 };
+
+describe("media type by extension", () => {
+  it.each([
+    ["a.jpg", "image", "image/jpeg"],
+    ["a.jpeg", "image", "image/jpeg"],
+    ["a.PNG", "image", "image/png"],
+    ["a.webp", "image", "image/webp"],
+    ["a.gif", "image", "image/gif"],
+    ["a.heic", "image", "image/heic"],
+    ["a.heif", "image", "image/heif"],
+    ["a.MP3", "audio", "audio/mpeg"],
+    ["a.ogg", "audio", "audio/ogg"],
+    ["a.oga", "audio", "audio/ogg"],
+    ["a.opus", "audio", "audio/ogg"],
+    ["a.wav", "audio", "audio/wav"],
+    ["a.flac", "audio", "audio/flac"],
+    ["a.aiff", "audio", "audio/aiff"],
+    ["a.aif", "audio", "audio/aiff"],
+    ["a.aac", "audio", "audio/aac"],
+    ["a.m4a", "audio", "audio/mp4"],
+    ["a.mp4", "video", "video/mp4"],
+    ["a.mpeg", "video", "video/mpeg"],
+    ["a.mpg", "video", "video/mpeg"],
+    ["a.MOV", "video", "video/quicktime"],
+    ["a.avi", "video", "video/x-msvideo"],
+    ["a.flv", "video", "video/x-flv"],
+    ["a.webm", "video", "video/webm"],
+    ["a.wmv", "video", "video/x-ms-wmv"],
+    ["a.3gp", "video", "video/3gpp"],
+    ["a.3gpp", "video", "video/3gpp"],
+  ] as const)("%s is %s of type %s", (path, kind, type) => {
+    for (const other of ["image", "audio", "video"] as const) {
+      expect(detectMime(path, other)).toBe(other === kind ? type : null);
+    }
+  });
+
+  it.each([
+    "a.bmp",
+    "a.svg",
+    "a.txt",
+    "a.mkv",
+    "a.ogv",
+    "a",
+  ])("doesn't know %s", (path) => {
+    for (const kind of ["image", "audio", "video"] as const) {
+      expect(detectMime(path, kind)).toBeNull();
+    }
+  });
+});
 
 describe("media content check", () => {
   it.each([

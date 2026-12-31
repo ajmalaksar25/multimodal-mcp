@@ -11,13 +11,17 @@ import {
 let home: string;
 const otherKey = Buffer.alloc(32, 7);
 
-// While this process is making its key, another one finishes creating its own.
+function anotherLoginWritesItsKey(): void {
+  writeFileSync(join(home, "key"), otherKey);
+}
+
 vi.mock("node:crypto", async (original) => {
   const crypto = await original<typeof import("node:crypto")>();
   return {
     ...crypto,
     randomBytes: (size: number) => {
-      if (size === 32) writeFileSync(join(home, "key"), otherKey);
+      const isMakingKey = size === 32;
+      if (isMakingKey) anotherLoginWritesItsKey();
       return crypto.randomBytes(size);
     },
   };
