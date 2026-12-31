@@ -1,4 +1,3 @@
-// The first bytes of real files, padded so there is something after them.
 const file = (head: string): Buffer =>
   Buffer.concat([Buffer.from(head, "latin1"), Buffer.alloc(32, 1)]);
 

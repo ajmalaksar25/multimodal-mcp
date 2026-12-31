@@ -149,7 +149,6 @@ export async function handleGenerateVideo(args: GenerateVideoArgs) {
       );
     }
 
-    // Video generation is always paid; gate unless the model is proven non-paid.
     const tier = effectiveCostTier(model);
     if ((tier == null || tier === "paid") && args.confirm_paid !== true) {
       return errorResult(

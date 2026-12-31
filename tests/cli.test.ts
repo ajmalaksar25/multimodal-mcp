@@ -11,7 +11,6 @@ import {
   makePrompter,
 } from "../src/cli.js";
 
-// cmdStats/cmdModels take the parseArgs `values` object; pass a minimal cast.
 const values = (over: Record<string, unknown> = {}) =>
   over as Parameters<typeof cmdStats>[0];
 
@@ -36,7 +35,7 @@ describe("asBackend", () => {
     const prev = process.exitCode;
     expect(() => asBackend("nope")).toThrow();
     expect(process.exitCode).toBe(1);
-    process.exitCode = prev; // don't leave the runner in a failing state
+    process.exitCode = prev;
     err.mockRestore();
   });
 });

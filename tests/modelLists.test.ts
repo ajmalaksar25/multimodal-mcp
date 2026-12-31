@@ -11,8 +11,6 @@ import {
 } from "../src/models/registry.js";
 import { OpenAIProvider } from "../src/providers/openai.js";
 
-// The saved lists, with OpenAI's API replaced by a fetch stub. clearModelCache
-// stands for a new session: it forgets memory and keeps the files.
 describe("saved model lists", () => {
   const saved = { ...process.env };
   let home: string;
@@ -72,7 +70,6 @@ describe("saved model lists", () => {
   });
 
   it("asks again when the key or the wish changes", async () => {
-    // Even in the millisecond the list was read.
     vi.spyOn(Date, "now").mockReturnValue(Date.now());
     await ids();
     offered = ["gpt-7-luna"];
@@ -99,7 +96,7 @@ describe("saved model lists", () => {
     expect(await ids()).toContain("gpt-6-luna");
     await ids();
     expect(existsSync(file())).toBe(false);
-    expect(fetchMock).toHaveBeenCalledOnce(); // and doesn't ask again at once
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 
   it("keeps the old list when it can't renew it", async () => {

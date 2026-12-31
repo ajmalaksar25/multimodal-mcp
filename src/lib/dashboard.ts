@@ -3,8 +3,6 @@ import { dailyBudgetUsd } from "./env.js";
 import { openBrowser } from "./open.js";
 import { aggregate, readUsage } from "./usage.js";
 
-// A single self-contained page — no framework, no build step, no CDN. Bars are
-// plain divs; it polls /api/stats every 5s so the view stays live.
 const PAGE = `<!doctype html>
 <html><head><meta charset="utf-8"><title>multimodal-mcp · usage</title>
 <style>
@@ -71,8 +69,6 @@ export interface DashboardOptions {
   open?: boolean;
 }
 
-// Serves the usage dashboard on 127.0.0.1 (localhost only — the log is local,
-// non-secret data, but there's no reason to expose it on the network).
 export async function startDashboard(
   opts: DashboardOptions = {},
 ): Promise<Server> {
@@ -102,7 +98,7 @@ export async function startDashboard(
   });
 
   await new Promise<void>((resolve, reject) => {
-    server.once("error", reject); // e.g. the port is already in use
+    server.once("error", reject);
     server.listen(opts.port ?? 7777, "127.0.0.1", resolve);
   });
   const addr = server.address();

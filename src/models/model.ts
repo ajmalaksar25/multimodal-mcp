@@ -1,6 +1,3 @@
-// Provider-neutral model data types + cost helpers. No provider/SDK imports so
-// both the registry and individual connectors can depend on it without cycles.
-
 export type Capability =
   | "text"
   | "image_understanding"
@@ -28,7 +25,7 @@ export interface ModelPrice {
   perImage4K?: number;
   vertexRegionalRate?: number; // multiplier outside Vertex's global location
   perSecond?: number; // video billed per second of output
-  perVideo?: number; // video billed per clip
+  perVideo?: number;
   // Where the number came from, so a guess is never mistaken for authoritative:
   // "api" — the provider returned it; "overlay" — our maintained table;
   // "unknown" — no price known.
@@ -50,16 +47,10 @@ export interface ProviderModel {
   price?: ModelPrice;
 }
 
-// Stable, unambiguous identity used for deterministic routing and display.
 export function qualifiedId(m: Pick<ProviderModel, "id" | "provider">): string {
   return `${m.provider}:${m.id}`;
 }
 
-// The cost tier used for safety decisions (the confirm_paid gate + default
-// preference). A curated overlay `costTier` wins; otherwise a model with a
-// known (non-"unknown") price has verifiable cost and is treated as non-paid,
-// so API/overlay-priced models from providers that don't ship a tier aren't
-// over-gated. No tier and no price ⇒ undefined (cost unknown ⇒ gated).
 export function effectiveCostTier(
   model: Pick<ProviderModel, "costTier" | "price">,
 ): CostTier | undefined {
@@ -97,11 +88,9 @@ export function estimateCost(
     vertexLocation && vertexLocation !== "global"
       ? (p.vertexRegionalRate ?? 1)
       : 1;
-  // Rounded so stored and summed values stay free of float noise.
   return Number.isNaN(cost) ? undefined : Math.round(cost * rate * 1e9) / 1e9;
 }
 
-// NaN marks a count or price that is needed but missing.
 function costOf(p: ModelPrice, usage: UsageCounts): number {
   const { promptTokens, completionTokens, imageCount, imageTokens } = usage;
   if (p.perSecond != null) {
@@ -153,7 +142,6 @@ function costOf(p: ModelPrice, usage: UsageCounts): number {
   return input + at(completionTokens ?? Number.NaN, p.per1MOutput);
 }
 
-// Compact human label of a model's price, or undefined if it has none.
 export function priceLabel(model: ProviderModel): string | undefined {
   const p = model.price;
   if (!p) return undefined;
@@ -170,10 +158,6 @@ export function priceLabel(model: ProviderModel): string | undefined {
   return parts.length > 0 ? parts.join(", ") : undefined;
 }
 
-// The newest model of the first family that has one, for picking a default that
-// is on offer today instead of naming a model that will be retired. A family is
-// a pattern whose first group is the version. A model with a known price goes
-// before a newer one without.
 export function newestOf(
   families: RegExp[],
   models: ProviderModel[],

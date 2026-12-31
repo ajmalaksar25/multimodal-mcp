@@ -60,7 +60,7 @@ describe("daily budget", () => {
   });
 
   it("counts calls in progress at their estimate, then at their cost", async () => {
-    const first = await accepted(0.2); // more than the budget: allowed alone
+    const first = await accepted(0.2);
     expect(await refusal(0.01)).toContain("calls in progress");
     await first.settle(0.01);
     await accepted(0.01);
@@ -113,7 +113,7 @@ describe("daily budget", () => {
     vi.stubEnv("DAILY_BUDGET_USD", "");
     expect(await budgetStatus()).toBeNull();
     await (await accepted(1)).settle(0.03);
-    expect(await readdir(home)).toEqual([]); // tests run with logging off
+    expect(await readdir(home)).toEqual([]);
     vi.stubEnv("MULTIMODAL_MCP_NO_USAGE_LOG", "");
     await (await accepted(1)).settle(0.03);
     vi.stubEnv("DAILY_BUDGET_USD", "0.10");
@@ -123,7 +123,7 @@ describe("daily budget", () => {
 
 it("holds across processes that share a home folder", async () => {
   const url = (path: string) => pathToFileURL(resolve(repo, path)).href;
-  const start = Date.now() + 3000; // all of them at the same moment
+  const start = Date.now() + 3000;
   const script = `
     const { reserve } = await import(${JSON.stringify(url("src/lib/budget.ts"))});
     await new Promise((r) => setTimeout(r, ${start} - Date.now()));
@@ -142,8 +142,7 @@ it("holds across processes that share a home folder", async () => {
 }, 30000);
 
 describe("tools under a daily budget", () => {
-  // Gemini 3.5 Flash-Lite: $0.30 in and $2.50 out per 1M tokens.
-  const usage = { promptTokens: 0, completionTokens: 24_000 }; // $0.06
+  const usage = { promptTokens: 0, completionTokens: 24_000 };
   const text = () =>
     vi
       .spyOn(gemini, "generateText")

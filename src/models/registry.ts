@@ -40,8 +40,6 @@ export {
 // A pluggable connector entry: how to tell if it's connected (creds present),
 // what connects it, what identifies the account (a saved model list is dropped
 // when it changes; only a hash of it is kept), and how to build an instance.
-// Adding a provider = pushing a factory here (or via registerProviderFactory) —
-// never per-model hardcoding.
 interface ProviderFactory {
   id: string;
   isConnected: () => boolean;
@@ -74,15 +72,12 @@ const FACTORIES: ProviderFactory[] = [
   },
 ];
 
-// Phase 2+ connectors (e.g. OpenRouter) register themselves through this.
 export function registerProviderFactory(factory: ProviderFactory): void {
   const existing = FACTORIES.findIndex((f) => f.id === factory.id);
   if (existing >= 0) FACTORIES[existing] = factory;
   else FACTORIES.push(factory);
 }
 
-// Providers whose credentials are configured — the routing candidates. The
-// genuinely-ambiguous case (a model served by 2+ of these) is what Q1 governs.
 export function connectedProviders(): Provider[] {
   return FACTORIES.filter((f) => f.isConnected()).map((f) => f.create());
 }
@@ -90,7 +85,7 @@ export function connectedProviders(): Provider[] {
 export interface ProviderStatus {
   id: string;
   connected: boolean;
-  connect_with?: string; // the setting that connects it
+  connect_with?: string;
 }
 
 export function providerStatus(): ProviderStatus[] {
@@ -101,18 +96,10 @@ export function providerStatus(): ProviderStatus[] {
   );
 }
 
-// Build any known provider by id regardless of whether it's connected, so a
-// provider-qualified id still routes (and fails with a clear creds error at
-// call time) even when that provider isn't the configured default.
 function providerInstance(id: string): Provider | undefined {
   return FACTORIES.find((f) => f.id === id)?.create();
 }
 
-// The default provider id (which provider supplies the default model when none
-// is named). Precedence: MULTIMODAL_DEFAULT_PROVIDER (any known provider) →
-// the configured Google backend if connected → the first connected provider →
-// the Google backend. Provider-neutral, so an OpenAI/other-only deployment can
-// be the default without touching Google.
 export function defaultProviderId(): string {
   const configured = process.env.MULTIMODAL_DEFAULT_PROVIDER;
   if (configured && FACTORIES.some((f) => f.id === configured))
@@ -125,16 +112,13 @@ export function defaultProviderId(): string {
 
 const knownProviderIds = (): string[] => FACTORIES.map((f) => f.id);
 
-// --- The models on offer ----------------------------------------------------
-
-const FRESH_MS = 24 * 60 * 60_000; // an older list is used, and renewed behind it
-const RECENT_MS = 60_000; // how soon a provider is asked again
+const FRESH_MS = 24 * 60 * 60_000;
+const RECENT_MS = 60_000;
 
 const _lists = new Map<string, ModelList>();
 const _failedAt = new Map<string, number>();
 const _asking = new Map<string, Promise<ModelList | undefined>>();
 
-// Test seam: forget what this process knows (saved lists stay).
 export function clearModelCache(): void {
   _lists.clear();
   _failedAt.clear();
@@ -149,16 +133,15 @@ function accountOf(providerId: string): string | undefined {
       .digest("hex")
       .slice(0, 16);
   } catch {
-    return undefined; // no credentials
+    return undefined;
   }
 }
 
 const ageOf = (list: ModelList): number => {
   const age = Date.now() - list.at;
-  return age >= 0 ? age : Number.POSITIVE_INFINITY; // the clock was set back
+  return age >= 0 ? age : Number.POSITIVE_INFINITY;
 };
 
-// The newest list any session has for these credentials.
 function knownList(providerId: string): ModelList | undefined {
   const account = accountOf(providerId);
   let list = _lists.get(providerId);
@@ -173,8 +156,6 @@ function knownList(providerId: string): ModelList | undefined {
   return list;
 }
 
-// Asks the provider, once however many callers wait. Undefined when it can't be
-// asked; then nothing is saved, so a stand-in never passes for its answer.
 function askForModels(p: Provider): Promise<ModelList | undefined> {
   const running = _asking.get(p.id);
   if (running) return running;
@@ -200,8 +181,6 @@ function askForModels(p: Provider): Promise<ModelList | undefined> {
   return asking;
 }
 
-// `maxAgeMs`: wait for a new list when the known one is older. Without it any
-// known list will do.
 async function modelsForProvider(
   p: Provider,
   maxAgeMs = Number.POSITIVE_INFINITY,
@@ -227,8 +206,6 @@ export interface ListFilter {
   refresh?: boolean; // ask the providers now instead of using the saved lists
 }
 
-// Merge live models across connected providers, filtered. The calling LLM reads
-// the returned cards (description + price + capabilities) to choose.
 export async function listModels(
   filter: ListFilter = {},
 ): Promise<ProviderModel[]> {
@@ -248,7 +225,6 @@ export async function listModels(
   });
 }
 
-// The model a call gets for a capability when it names none.
 export async function defaultFor(
   capability: Capability,
   provider?: string,
@@ -257,16 +233,11 @@ export async function defaultFor(
   return "error" in selected ? undefined : selected.model;
 }
 
-// --- Routing / model selection (Q1: error-and-list on ambiguity) ------------
-
 export interface Selection {
   provider: Provider;
   model: ProviderModel;
 }
 
-// Split "provider:nativeId" only when the prefix is a known provider id;
-// otherwise treat the whole string as a native id (Gemini ids have no colon,
-// OpenRouter ids use a slash).
 function splitQualified(id: string): { providerId?: string; nativeId: string } {
   const idx = id.indexOf(":");
   if (idx > 0) {
@@ -278,9 +249,6 @@ function splitQualified(id: string): { providerId?: string; nativeId: string } {
   return { nativeId: id };
 }
 
-// A model id the provider doesn't list: use what the provider knows about it,
-// or pass it through for the API to validate. In that case the cost is unknown,
-// so paid generation stays gated.
 function unlistedModel(provider: Provider, id: string): ProviderModel {
   return (
     provider.knownModel?.(id) ?? {
@@ -319,10 +287,6 @@ export async function selectModel(
 
   if (args.model) return selectNamed(args.model, args.provider, providers);
 
-  // No model named → curated default for the capability. An explicit provider
-  // arg is honored as-is (even if unconnected, so its creds error surfaces);
-  // otherwise prefer a connected provider over the buildable default so the
-  // default still works when a non-default provider is the only one connected.
   const preferred = args.provider
     ? (providers.find((p) => p.id === args.provider) ??
       providerInstance(args.provider))
@@ -353,8 +317,6 @@ export async function selectModel(
   };
 }
 
-// Who lists a model. An id nobody lists may be newer than the saved lists, so
-// the providers are asked once more before it counts as unknown.
 async function lookUp(providers: Provider[], id: string): Promise<Selection[]> {
   for (const maxAge of [undefined, RECENT_MS]) {
     const lists = await Promise.all(
@@ -375,7 +337,6 @@ async function selectNamed(
   providerArg: string | undefined,
   providers: Provider[],
 ): Promise<Selection | { error: string }> {
-  // The provider in the id wins over the argument.
   const { providerId = providerArg, nativeId } = splitQualified(modelArg);
   if (providerId) {
     const p =
@@ -388,7 +349,6 @@ async function selectNamed(
 
   if (providers.length === 0) return { error: noProvidersError() };
 
-  // Unqualified, no provider arg → find which connected providers serve it.
   const matches = await lookUp(providers, modelArg);
   if (matches.length === 1) return matches[0] as Selection;
   if (matches.length > 1) {
@@ -400,15 +360,12 @@ async function selectNamed(
     };
   }
 
-  // Recognized by no provider — route to the default and pass it through.
   const fallback =
     providers.find((p) => p.id === defaultProviderId()) ?? providers[0];
   if (!fallback) return { error: noProvidersError() };
   return { provider: fallback, model: unlistedModel(fallback, modelArg) };
 }
 
-// Runs a call to a model. When the provider says the model doesn't exist, its
-// list is read again, so the next default is right and the error names it.
 export async function callModel<T>(
   { provider, model }: Selection,
   capability: Capability,

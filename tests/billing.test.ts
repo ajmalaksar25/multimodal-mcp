@@ -7,7 +7,6 @@ import * as gemini from "../src/providers/gemini.js";
 
 afterEach(() => gemini.setClient("gemini", null));
 
-// What each kind of failure looks like after it went through the real SDK.
 async function failure(
   model: string,
   reply: "drop" | number,

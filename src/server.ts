@@ -33,8 +33,6 @@ import {
 } from "./tools/getUsageStats.js";
 import { handleListModels, listModelsConfig } from "./tools/listModels.js";
 
-// Single source of truth for the version: read package.json at runtime so the
-// reported MCP server version can never drift from the published package.
 const { version } = createRequire(import.meta.url)("../package.json") as {
   version: string;
 };
@@ -78,8 +76,6 @@ export async function runStdioServer(): Promise<void> {
   await server.connect(transport);
 }
 
-// Auto-start only when invoked directly (node dist/server.js); importing this
-// module from the CLI must not spawn a second server.
 if (isEntryPoint(import.meta.url)) {
   runStdioServer().catch((err) => {
     console.error(

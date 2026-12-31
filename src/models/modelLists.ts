@@ -10,13 +10,8 @@ import { join } from "node:path";
 import { configDir } from "../lib/credentials.js";
 import type { ListedModel } from "../providers/types.js";
 
-// The model list each provider last returned, one small file per provider under
-// the config dir. Every agent session runs its own copy of this server; with the
-// file, only one of them asks the provider, about once a day. What is stored is
-// the provider's own answer: prices and capabilities are added when it is read.
-
 export interface ModelList {
-  account: string; // fingerprint of the credentials the list was read with
+  account: string;
   at: number;
   models: ListedModel[];
 }
@@ -35,12 +30,10 @@ export function readModelList(providerId: string): ModelList | undefined {
       list.models.every((m: ListedModel | null) => typeof m?.id === "string");
     return ok ? list : undefined;
   } catch {
-    return undefined; // absent or damaged: the provider is asked again
+    return undefined;
   }
 }
 
-// Written whole and renamed, so another session never reads half a file. Failing
-// to save only costs the next session a request.
 export function writeModelList(providerId: string, list: ModelList): void {
   const path = pathFor(providerId);
   const tmp = `${path}.${randomUUID()}`;

@@ -65,7 +65,7 @@ describe("list_models tool", () => {
   it("covers one provider when asked", async () => {
     const { providers, tools } = await list({ provider: "vertex" });
     expect(providers.map((p: { id: string }) => p.id)).toEqual(["vertex"]);
-    expect(tools).toEqual([]); // not connected
+    expect(tools).toEqual([]);
   });
 
   describe("with dated copies of a model", () => {

@@ -34,7 +34,6 @@ const MIME_TYPES: Record<string, string> = {
   ".3gpp": "video/3gpp",
 };
 
-// The mime type a path or URL of this kind has by its extension, or null.
 export function detectMime(input: string, kind: MediaKind): string | null {
   // Gemini takes a YouTube link as a video part.
   const type = isYouTubeUrl(input)
@@ -43,8 +42,6 @@ export function detectMime(input: string, kind: MediaKind): string | null {
   return type?.startsWith(kind) ? type : null;
 }
 
-// What a file holds, by its first bytes (as latin1 text). MP4 and its
-// relatives, WebM, Ogg and WMV use one signature for sound and video.
 function kindsOf(head: string): MediaKind[] {
   const at = (offset: number, ...texts: string[]): boolean =>
     texts.some((text) => head.startsWith(text, offset));
@@ -75,7 +72,6 @@ function kindsOf(head: string): MediaKind[] {
   if (!isText && at(4, "moov", "mdat", "wide", "free", "skip")) {
     return ["audio", "video"];
   }
-  // FLV and MPEG.
   if (at(0, "FLV\x01", "\0\0\x01\xb3", "\0\0\x01\xba")) return ["video"];
   return [];
 }
@@ -86,7 +82,7 @@ function kindsOf(head: string): MediaKind[] {
 function isAudioFrame(head: string): boolean {
   const [sync = 0, second = 0, third = 0] = Buffer.from(head, "latin1");
   if (sync !== 0xff) return false;
-  if ((second & 0xf6) === 0xf0) return true; // AAC
+  if ((second & 0xf6) === 0xf0) return true;
   const version = (second >> 3) & 3;
   const layer = (second >> 1) & 3;
   const bitrate = third >> 4;
@@ -101,18 +97,13 @@ function isAudioFrame(head: string): boolean {
   );
 }
 
-// The kind a mime type names, or null when it isn't image, audio or video.
 export function mediaKind(mimeType: string): MediaKind | null {
   const kind = /^(image|audio|video)\/[\w.+-]+$/i.exec(mimeType)?.[1];
   return (kind?.toLowerCase() as MediaKind | undefined) ?? null;
 }
 
-// The Gemini API takes ~20 MB in a request, the prompt included. What is larger is
-// uploaded in parts.
 export const INLINE_BYTES = 18 * 1024 * 1024;
 
-// Opens a file to send. Refuses one that doesn't start like the media it is said
-// to be, so a wrong path or mime type can't send some other file to a provider.
 // The file is opened only here: a Blob on disk fails once its file has changed.
 export async function openMedia(
   filePath: string,

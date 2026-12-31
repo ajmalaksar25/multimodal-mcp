@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Capability, estimateCost } from "../src/models/model.js";
 import { OpenAIProvider } from "../src/providers/openai.js";
 
-// A fetch stub that returns the given JSON with an ok response.
 function okJson(body: unknown) {
   return {
     ok: true,
@@ -181,7 +180,6 @@ describe("OpenAIProvider", () => {
         completionTokens: 200,
         imageTokens: 200,
       });
-      // 10 text in at $5, 100 image in at $8, 200 image out at $30, per 1M.
       expect(
         estimateCost(provider.describeModel({ id: model }), {
           ...result.usage,

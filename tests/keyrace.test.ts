@@ -11,7 +11,6 @@ import {
 let home: string;
 const otherKey = Buffer.alloc(32, 7);
 
-// While this process is making its key, another one finishes creating its own.
 vi.mock("node:crypto", async (original) => {
   const crypto = await original<typeof import("node:crypto")>();
   return {

@@ -144,7 +144,6 @@ async function matching(models: ProviderModel[], args: ListModelsArgs) {
   const { capability, provider } = args;
   const words = (args.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   const ids = new Set(models.map(qualifiedId));
-  // A dated copy of a model that is also listed without the date.
   const isCopy = (id: string): boolean => {
     const undated = id.replace(/-(\d{4}-\d{2}-\d{2}|\d{2}-\d{4}|\d{3,4})$/, "");
     return undated !== id && ids.has(undated);

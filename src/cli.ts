@@ -84,9 +84,6 @@ interface CliResult {
   isError?: boolean;
 }
 
-// Thrown to abort a command. We set exitCode and unwind to main()'s catch
-// rather than process.exit() so in-flight sockets close cleanly — a hard
-// process.exit() mid-request trips a libuv assertion on Windows.
 class CliExit extends Error {}
 
 function fail(message: string): never {
@@ -95,8 +92,6 @@ function fail(message: string): never {
   throw new CliExit(message);
 }
 
-// The answer goes to stdout; what the call cost goes to stderr, so piping the
-// answer still gets only the answer.
 export function emit(result: CliResult): void {
   const [answer, cost] = result.content ?? [];
   if (result.isError) {
@@ -120,7 +115,6 @@ function safeLoad(): Credentials {
   }
 }
 
-// Live auth/connectivity check with a friendly ✓/✗ line (never throws).
 async function verifyBackend(backend: Backend): Promise<boolean> {
   process.stdout.write(`Verifying ${backend} access… `);
   try {
@@ -141,8 +135,6 @@ async function readAllStdinLines(): Promise<string[]> {
 
 const AISTUDIO_KEY_URL = "https://aistudio.google.com/app/apikey";
 
-// Shared by `login` and `setup`: ask for the backend and its credentials, store
-// them encrypted, and return the backend to verify.
 export async function promptAndSave(
   prompts: Prompter,
   offerKeyPage: boolean,
@@ -196,9 +188,8 @@ export async function promptAndSave(
 }
 
 async function askForCredentials(offerKeyPage: boolean): Promise<Backend> {
-  // Interactive: readline with hidden secret entry. Piped: read all of stdin
-  // once and answer prompts in order (buffered-line races make sequential
-  // readline questions unreliable on a non-TTY stream).
+  // Buffered-line races make sequential readline questions unreliable on a
+  // non-TTY stream.
   const interactive = process.stdin.isTTY === true;
   if (!interactive) {
     console.log("No terminal: reading the answers from stdin, one per line.");
@@ -315,7 +306,6 @@ export async function cmdAnalyze(
       "Usage: multimodal-mcp analyze <file|url>... [--prompt p] [--model m] [--backend b]",
     );
   }
-  // Several files must be of one kind: the first one picks the tool.
   const input = more.length > 0 ? files : file;
   const common = {
     prompt: values.prompt,
@@ -454,14 +444,11 @@ async function cmdDashboard(values: Values): Promise<void> {
     fail(`Invalid --port: ${values.port}`);
   }
   await startDashboard({ port, open: Boolean(values.open) });
-  // The HTTP server keeps the process alive until Ctrl+C.
 }
 
 const MCP_ADD_HINT =
   "claude mcp add --scope user multimodal -- npx -y @ajmalaksar/multimodal-mcp serve";
 
-// Guided first-run: pick a backend, (for gemini) open the key page + paste,
-// store encrypted, verify access, and print the MCP-registration line.
 async function cmdSetup(): Promise<void> {
   const ok = await verifyBackend(await askForCredentials(true));
   console.log(
@@ -533,7 +520,7 @@ async function main(): Promise<void> {
   }
 
   switch (cmd) {
-    case undefined: // launched by an MCP host over stdio (no TTY)
+    case undefined:
     case "serve":
       await runStdioServer();
       break;
@@ -576,10 +563,9 @@ async function main(): Promise<void> {
   }
 }
 
-// Only run when invoked directly (as the bin), not when imported by tests.
 if (isEntryPoint(import.meta.url)) {
   main().catch((err) => {
-    if (err instanceof CliExit) return; // message already printed, exitCode set
+    if (err instanceof CliExit) return;
     console.error(errorMessage(err));
     process.exitCode = 1;
   });

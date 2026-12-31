@@ -16,13 +16,6 @@ import {
 import { resolve } from "node:path";
 import { resolvePath } from "./paths.js";
 
-// Credentials are stored AES-256-GCM encrypted at rest. The key comes from
-// MULTIMODAL_MCP_PASSPHRASE when set (key never touches disk — genuine at-rest
-// confidentiality, and portable across machines). Without a passphrase, a local
-// 0600 key file is used: that keeps secrets out of plaintext config/commits/syncs,
-// but the key sits beside the ciphertext (and file modes are weak on Windows), so
-// it is leak-prevention, not protection against someone who can read your home dir.
-
 export interface Credentials {
   GEMINI_API_KEY?: string;
   GCP_PROJECT_ID?: string;
@@ -42,9 +35,6 @@ function keyFilePath(): string {
   return resolve(configDir(), "key");
 }
 
-// Format version 2 raised the scrypt cost (N=2^16) and prefixes a version byte.
-// v1 stores (no byte, scrypt default N=16384) are still read so upgrading the
-// package never locks anyone out of an existing credentials.enc.
 const FORMAT_VERSION = 2;
 const SCRYPT_N_V2 = 2 ** 16;
 const SCRYPT_N_V1 = 16384;
@@ -69,10 +59,6 @@ function tempPath(path: string): string {
   return `${path}.${process.pid}.tmp`;
 }
 
-// Creates the local key if there is none, or replaces a damaged one (nothing
-// can be decrypted with it anyway). Linking a finished temp file into place is
-// atomic and never replaces an existing key, so two processes logging in at
-// once end up sharing one key.
 function ensureKeyFile(): void {
   const keyPath = keyFilePath();
   if (existsSync(keyPath)) {
@@ -128,14 +114,10 @@ function decryptAt(buf: Buffer, offset: number, scryptN: number): string {
 }
 
 function decrypt(buf: Buffer): string {
-  // Current format: version byte + high-cost (v2) payload.
   if (buf[0] === FORMAT_VERSION) {
     try {
       return decryptAt(buf, 1, SCRYPT_N_V2);
-    } catch {
-      // A legacy v1 salt could coincidentally start with the version byte —
-      // fall through and try the unversioned layout before giving up.
-    }
+    } catch {}
   }
   return decryptAt(buf, 0, SCRYPT_N_V1);
 }
@@ -143,15 +125,11 @@ function decrypt(buf: Buffer): string {
 export function saveCredentials(creds: Credentials): void {
   mkdirSync(configDir(), { recursive: true, mode: 0o700 });
   if (!process.env.MULTIMODAL_MCP_PASSPHRASE) ensureKeyFile();
-  // Replace the store in one step: a reader never sees half a file, and the new
-  // file always gets mode 600 (writing in place would keep an old, wider mode).
   const temp = tempPath(credentialsPath());
   writeFileSync(temp, encrypt(JSON.stringify(creds)), { mode: 0o600 });
   renameSync(temp, credentialsPath());
 }
 
-// Returns {} when no store exists; throws a clear error if it can't be decrypted
-// (wrong passphrase or corrupt file).
 export function loadStoredCredentials(): Credentials {
   const path = credentialsPath();
   if (!existsSync(path)) return {};

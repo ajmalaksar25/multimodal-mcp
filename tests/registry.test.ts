@@ -116,7 +116,6 @@ describe("selectModel routing", () => {
   });
 
   it("errors (Q1) on an unqualified id served by 2+ connected providers", async () => {
-    // Connect vertex too: now both gemini and vertex serve gemini-3.5-flash-lite.
     process.env.GCP_PROJECT_ID = "test-proj";
     clearModelCache();
     const sel = await selectModel({
@@ -147,8 +146,6 @@ describe("selectModel routing", () => {
       model: "nope:some-model",
       capability: "text",
     });
-    // "nope" isn't a known provider, so the whole string is treated as a native
-    // id and passed through to the default provider rather than erroring.
     expect("model" in sel && sel.model.id).toBe("nope:some-model");
   });
 });

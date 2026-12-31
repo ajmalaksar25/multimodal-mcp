@@ -65,20 +65,19 @@ describe("credentials store", () => {
     process.env.MULTIMODAL_MCP_PASSPHRASE = "pw";
     saveCredentials({ GEMINI_API_KEY: "x" });
     const onDisk = await readFile(credentialsPath());
-    expect(onDisk[0]).toBe(2); // FORMAT_VERSION
+    expect(onDisk[0]).toBe(2);
   });
 
   it("still reads a legacy v1 store (no version byte, old scrypt cost)", () => {
     process.env.MULTIMODAL_MCP_PASSPHRASE = "legacy-pass";
     const salt = randomBytes(16);
     const iv = randomBytes(12);
-    const key = scryptSync("legacy-pass", salt, 32); // default N=16384, no options
+    const key = scryptSync("legacy-pass", salt, 32);
     const cipher = createCipheriv("aes-256-gcm", key, iv);
     const data = Buffer.concat([
       cipher.update(JSON.stringify({ GEMINI_API_KEY: "old-key" }), "utf8"),
       cipher.final(),
     ]);
-    // Legacy layout: salt|iv|tag|data with NO leading version byte.
     writeFileSync(
       credentialsPath(),
       Buffer.concat([salt, iv, cipher.getAuthTag(), data]),

@@ -12,7 +12,6 @@ export async function resolveOutputDir(
       ? defaultOutputDir(fallbackSubdir)
       : await permittedPath(override);
   await mkdir(dir, { recursive: true });
-  // Surface an unwritable directory now, not after the image has been paid for.
   // Only writing tells: Windows reports a read-only folder as writable.
   const probe = join(dir, `.${randomUUID()}`);
   await writeFile(probe, "", { flag: "wx" });

@@ -167,10 +167,6 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
     );
     if (capError) return capError;
 
-    // Gate paid models and any model whose cost we can't verify, so an expensive
-    // or off-catalog model can't run up spend silently. A model with an
-    // authoritative/overlay price counts as verifiable (effectiveCostTier), so
-    // API-priced models from other providers aren't needlessly gated.
     const tier = effectiveCostTier(model);
     if ((tier == null || tier === "paid") && args.confirm_paid !== true) {
       return errorResult(
@@ -192,7 +188,6 @@ export async function handleGenerateImage(args: GenerateImageArgs) {
       imageInputTokens: inputTokens,
       imageCount,
       imageSize: args.image_size,
-      // Only for a model that has no price per image.
       imageTokens:
         model.price?.perImage == null
           ? imageCount * PLANNED.imageTokens

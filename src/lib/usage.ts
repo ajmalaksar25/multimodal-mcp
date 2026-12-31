@@ -4,19 +4,17 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { configDir } from "./credentials.js";
 
-// One line of usage.jsonl: a single tool call that hit a model.
 export interface UsageRecord {
-  ts: string; // ISO 8601
+  ts: string;
   tool: string;
   model: string;
-  // Serving provider id ("gemini" | "vertex" | "openrouter" | …).
   backend: string;
   promptTokens?: number;
   completionTokens?: number;
   imageCount?: number;
   videoSeconds?: number;
   videoCount?: number;
-  costUsd?: number; // estimated at paid-tier rates; absent when price is unknown
+  costUsd?: number;
 }
 
 export function usageLogPath(): string {
@@ -28,29 +26,19 @@ export function loggingDisabled(): boolean {
   return v === "1" || v === "true";
 }
 
-// Append one record. Best-effort: analytics must never break a real call, so any
-// failure (and the MULTIMODAL_MCP_NO_USAGE_LOG opt-out) is swallowed silently.
 export async function logUsage(rec: UsageRecord): Promise<void> {
   if (loggingDisabled()) return;
   try {
     await mkdir(configDir(), { recursive: true, mode: 0o700 });
     await appendFile(usageLogPath(), `${JSON.stringify(rec)}\n`, "utf8");
-  } catch {
-    // ignore — never surface a logging error to the caller
-  }
+  } catch {}
 }
 
 export interface UsageFilter {
-  since?: string; // include records with ts >= since (ISO date or datetime)
-  until?: string; // include records with ts <= until
+  since?: string;
+  until?: string;
 }
 
-// Read the log line-by-line (bounded memory), skipping blank/malformed lines.
-// Normalize a since/until bound so it compares correctly against stored ts
-// (always a UTC `...Z` datetime). A date-only bound stays a bare date for
-// `since` (sorts before same-day times → inclusive from midnight) and widens to
-// end-of-day for `until`; a datetime bound is canonicalized to UTC ISO so a
-// missing/odd offset doesn't make the string compare lexically wrong.
 function normalizeBound(
   value: string | undefined,
   endOfDay: boolean,
@@ -106,13 +94,13 @@ export type UsageSummary = {
   totalPromptTokens: number;
   totalCompletionTokens: number;
   totalCostUsd: number;
-  callsWithoutCost: number; // calls whose cost couldn't be estimated
+  callsWithoutCost: number;
   since?: string;
   until?: string;
   byModel: Record<string, GroupStat>;
   byTool: Record<string, GroupStat>;
   byBackend: Record<string, GroupStat>;
-  byDay: Record<string, GroupStat>; // keyed by UTC date (YYYY-MM-DD)
+  byDay: Record<string, GroupStat>;
 };
 
 function bump(

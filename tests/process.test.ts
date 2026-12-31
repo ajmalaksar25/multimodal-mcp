@@ -6,8 +6,6 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-// Runs the CLI as its own process, the way a shell or an MCP host does. Every
-// Google endpoint points at a closed local port, so nothing leaves the machine.
 const repo = resolve(import.meta.dirname, "..");
 const tsx = pathToFileURL(
   join(repo, "node_modules", "tsx", "dist", "loader.mjs"),

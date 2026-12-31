@@ -61,7 +61,6 @@ describe("generate_video tool", () => {
     );
     expect(result.structuredContent?.provider).toBe("gemini");
     expect(result.content[0]?.text).toContain("C:/tmp/clip-0.mp4");
-    // 20 in at $1.50, 23,168 video at $12 and 932 thinking at $9, per 1M.
     expect(result.structuredContent?.cost_usd).toBe(0.286434);
   });
 

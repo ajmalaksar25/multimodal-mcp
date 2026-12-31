@@ -32,7 +32,6 @@ export function errorResult(message: string) {
   };
 }
 
-// The capabilities a tool uses, and which tool that is.
 export const TOOL_FOR: Partial<Record<Capability, string>> = {
   text: "generate_text",
   image_generation: "generate_image",
@@ -42,10 +41,6 @@ export const TOOL_FOR: Partial<Record<Capability, string>> = {
   video_understanding: "analyze_video",
 };
 
-// Guard against routing a model into the wrong modality (e.g. a video model
-// into generate_image). Only asserts when the model's capabilities are known;
-// an unknown passed-through id (empty capabilities) is left for the provider to
-// validate. Returns an errorResult to return early, or null to proceed.
 export function assertCapability(
   model: ProviderModel,
   capability: Capability,
@@ -64,22 +59,18 @@ export function assertCapability(
   );
 }
 
-// High guesses for what a call will use, for the counts not known before it.
 export const PLANNED = {
-  outputTokens: 65_536, // the most Gemini models return, thinking included
-  imageTokens: 10_000, // per image, read or made
-  mediaTokens: 1_000_000, // audio and video of unknown length...
-  bytesPerMediaToken: 10, // ...or fewer for a small file
+  outputTokens: 65_536,
+  imageTokens: 10_000,
+  mediaTokens: 1_000_000,
+  bytesPerMediaToken: 10,
   videoSeconds: 15,
-  videoTokensPerSecond: 6_000, // Gemini Omni at 720p
+  videoTokensPerSecond: 6_000,
 };
 
 export const textTokens = (...texts: Array<string | undefined>): number =>
-  Buffer.byteLength(texts.join("")); // a token is at least one byte
+  Buffer.byteLength(texts.join(""));
 
-// Sets the expected cost of a call aside in the daily budget. Returns the
-// reservation, or an errorResult to return early when the budget is used up or
-// the model has no known price.
 export async function reserveBudget(
   { provider, model }: Selection,
   planned: UsageCounts,
@@ -98,8 +89,6 @@ export async function reserveBudget(
     : reserved;
 }
 
-// Runs a reserved call. A failed one costs nothing, unless the provider had
-// already taken the job.
 export async function runReserved<T>(
   reservation: Reservation,
   call: () => Promise<T>,
@@ -124,7 +113,6 @@ function costOfCall(
   );
 }
 
-// What a generate tool says about the files it saved.
 export function savedFiles(
   noun: string,
   files: Array<{ path: string }>,
@@ -139,9 +127,6 @@ export function savedFiles(
   return text ? `${summary}\n\n${text}` : summary;
 }
 
-// Tool input for choosing a provider. Free-form (providers are pluggable); an
-// unknown value yields a clear error at resolution time. `backend` is the
-// deprecated pre-0.2.0 name, kept as an alias.
 export const providerInput = z
   .string()
   .optional()
@@ -154,8 +139,6 @@ export const backendInput = z
   .optional()
   .describe("Deprecated alias for `provider`.");
 
-// Resolve provider+model for a tool call (honoring `provider`/`backend` alias),
-// or return an errorResult the caller should return as-is.
 export async function resolveSelection(
   args: { model?: string; provider?: string; backend?: string },
   capability: Capability,
@@ -179,7 +162,6 @@ const tokenCounts = {
   videoTokens: z.number().optional(),
 };
 
-// Output fields every model-calling tool shares.
 export const usageOutput = {
   usage: z.object(tokenCounts).optional(),
   cost_usd: z
@@ -200,8 +182,6 @@ export const videoUsageOutput = {
     .optional(),
 };
 
-// Settles and logs a call, and returns what it cost: `fields` for structuredContent, and
-// `block`, a second content block so the answer in the first stays as it was.
 export async function recordCall(call: {
   tool: string;
   providerId: string;
@@ -222,7 +202,7 @@ export async function recordCall(call: {
     ts: new Date().toISOString(),
     tool,
     model: model.id,
-    backend: providerId, // the log's name for the serving provider
+    backend: providerId,
     promptTokens: usage?.promptTokens,
     completionTokens: usage?.completionTokens,
     imageCount,
@@ -263,14 +243,10 @@ function unknownCostNote(
     : `price unknown for ${model.id}${model.price?.upToInputTokens ? " with a prompt this long" : ""}`;
 }
 
-// Gemini converts and indexes a video before it can be used, which can take well
-// over a minute for a long one.
 const VIDEO_PROCESSING_TIMEOUT_MS = 15 * 60_000;
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-// Load local image files as base64 inline parts for image-to-image generation.
-// Throws on a missing file or unsupported type (the caller's try/catch reports it).
 export async function loadInlineImages(
   paths: string[],
 ): Promise<Array<{ data: string; mimeType: string }>> {
@@ -299,8 +275,6 @@ export interface MediaAnalysisArgs {
   backend?: string;
 }
 
-// Shared body for analyze_audio / analyze_image / analyze_video: resolve the
-// paths and URLs, detect mime types, pick a provider+model, then hand off.
 async function runMediaAnalysis(
   inputs: string[],
   args: MediaAnalysisArgs,
@@ -419,8 +393,6 @@ export interface AnalyzeToolSpec {
   defaultPrompt: string;
 }
 
-// Builds the MCP tool config + handler for analyze_image/audio/video, which
-// differ only by media type. The three tool files are thin specs over this.
 export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
   const { kind } = spec;
   const title = `Analyze ${cap(kind)}`;

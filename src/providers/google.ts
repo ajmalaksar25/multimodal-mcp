@@ -25,14 +25,6 @@ import type {
   Provider,
 } from "./types.js";
 
-// Thin overlay + static fallback for Google models. The live `models.list` API
-// returns cards and token limits but NOT pricing, and only a coarse action
-// list — so this table supplies prices, cost tiers, and capability corrections
-// for the handful of models whose id doesn't reveal what they do (e.g.
-// "nano-banana-pro-preview"). It is intentionally small: a maintained price
-// overlay, not a model registry. It is also what is offered while Google can't
-// be asked (or in offline mode).
-//
 // Token and image prices: USD, paid Standard tier, read 2026-12-26 from
 // https://ai.google.dev/gemini-api/docs/pricing (Vertex AI:
 // https://cloud.google.com/vertex-ai/generative-ai/pricing). Every model here
@@ -46,7 +38,6 @@ interface CatalogEntry {
   costTier?: ProviderModel["costTier"];
   contextWindow?: number;
   price?: ModelPrice;
-  // Prices that apply until a date, in place of the ones in `price`.
   introductory?: { until: string; price: Partial<ModelPrice> };
 }
 
@@ -143,7 +134,7 @@ const GEMINI_CATALOG: CatalogEntry[] = [
       per1MInput: 2,
       per1MOutput: 12,
       per1MImageOutput: 120,
-      perImage: 0.134, // 1K and 2K
+      perImage: 0.134,
       perImage4K: 0.24,
       source: "overlay",
     },
@@ -166,8 +157,7 @@ const GEMINI_CATALOG: CatalogEntry[] = [
 
 const CATALOG_BY_ID = new Map(GEMINI_CATALOG.map((e) => [e.id, e]));
 
-// Retired ids that AI Studio still accepts, but serves with (and bills as) the
-// replacement. Vertex AI rejects them.
+// Retired ids that AI Studio still accepts, but serves with the replacement.
 const REPLACED_BY: Record<string, string> = {
   "gemini-2.5-flash": "gemini-3.5-flash-lite",
   "gemini-2.5-pro": "gemini-3.8-flash",
@@ -178,7 +168,6 @@ function catalogEntry(id: string): CatalogEntry | undefined {
   return CATALOG_BY_ID.get(REPLACED_BY[id] ?? id);
 }
 
-// The price that applies today.
 function currentPrice(entry?: CatalogEntry): ModelPrice | undefined {
   if (!entry?.price) return undefined;
   const intro = entry.introductory;
@@ -187,8 +176,6 @@ function currentPrice(entry?: CatalogEntry): ModelPrice | undefined {
     : entry.price;
 }
 
-// The families a default is taken from, cheapest first (see newestOf). Used only
-// when the caller names no model.
 const FLASH = [/^gemini-([\d.]+)-flash-lite$/, /^gemini-([\d.]+)-flash$/];
 const DEFAULT_FAMILIES: Partial<Record<Capability, RegExp[]>> = {
   text: FLASH,
@@ -201,21 +188,17 @@ const DEFAULT_FAMILIES: Partial<Record<Capability, RegExp[]>> = {
   ],
   video_generation: [
     /^gemini-omni-([\d.]+)-flash$/,
-    /^veo-([\d.]+)-fast-generate/, // Vertex AI
+    /^veo-([\d.]+)-fast-generate/,
   ],
 };
 
-// Calls this server can make. Google's list says which ones a model takes.
 const CALLS = /^(generateContent|embedContent|predict|predictLongRunning)$/;
 
-// Models that take generateContent for something other than an answer.
 const NOT_FOR_ANSWERS =
   /-live(-|$)|-live-|transcribe|deep-research|antigravity|computer-use|genie|-decision-/;
 
 // Gemini's `supportedActions` doesn't say what a model generates, so capabilities
-// are inferred from the id/displayName with a small pattern map (not a per-model
-// table). The card is always shown to the LLM, so a missed flag isn't fatal;
-// the overlay corrects the few ids whose name hides their purpose.
+// are inferred from the id/displayName.
 function inferCapabilities(id: string, displayName?: string): Capability[] {
   const s = `${id} ${displayName ?? ""}`.toLowerCase();
   if (/embedding|gemini-embed/.test(s)) return ["embedding"];
@@ -229,10 +212,6 @@ function inferCapabilities(id: string, displayName?: string): Capability[] {
   return NOT_FOR_ANSWERS.test(id) ? [] : UNDERSTANDING;
 }
 
-// A Google connector. Instantiated once as `gemini` (AI Studio) and once as
-// `vertex` (Vertex AI); both share the SDK adapter, differing only in the
-// backend used to build the client. This makes `vertex` a peer provider rather
-// than a Google-only "backend".
 export class GoogleProvider implements Provider {
   constructor(
     readonly id: string,
@@ -254,8 +233,6 @@ export class GoogleProvider implements Provider {
       .filter((m) => m.id);
   }
 
-  // The provider's own card, with the overlay (price, cost tier, capability
-  // corrections) on top.
   describeModel(listed: ListedModel): ProviderModel {
     const { id, displayName } = listed;
     const overlay = catalogEntry(id);

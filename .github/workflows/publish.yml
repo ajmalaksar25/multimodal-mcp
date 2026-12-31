@@ -2,8 +2,6 @@ name: Publish to npm
 
 # npm trusts this workflow, so there is no token to store or renew. Set up once with:
 #   npm trust github @ajmalaksar/multimodal-mcp --repo ajmalaksar25/multimodal-mcp --file publish.yml --env npm --allow-publish
-# To release: merge a version bump, push its tag (v0.1.7), then approve the
-# publish job. The `npm` environment in the repository settings asks for that.
 
 on:
   push:
@@ -12,7 +10,6 @@ on:
 permissions: {}
 
 jobs:
-  # Runs everything that comes from dependencies, without any right to publish.
   build:
     runs-on: ubuntu-latest
     permissions:
@@ -37,7 +34,6 @@ jobs:
           path: package.tgz
           if-no-files-found: error
 
-  # Only sends the finished tarball to npm.
   publish:
     needs: build
     runs-on: ubuntu-latest
