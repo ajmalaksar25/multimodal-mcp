@@ -53,7 +53,7 @@
   "files": [
     "dist",
     "README.md",
-    "SKILL.md",
+    "plugin/skills",
     "LICENSE"
   ],
   "scripts": {

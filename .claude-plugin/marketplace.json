@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "multimodal",
-      "source": "./",
+      "source": "./plugin",
       "description": "Watch videos, listen to audio, and make images and video. Zooms into screen recordings to catch brief bugs."
     }
   ]
