@@ -28,11 +28,7 @@ One [guide for game makers](guides/game-bugs.md) and one [for people building ap
 - **Also noted:** stars (0 at the start) and people who cloned the repository (3 in the last 14 days, probably our own machines and CI). Installing the plugin clones it.
 - **Not used:** npm downloads. Most are robots: 647 came on one day, the day of a release.
 
-Where to share them, checked on 1 January 2027:
-
-- **Possible, rules not confirmed:** r/aigamedev and r/vibecoding. Reddit's rule pages can't be read by our tools, and other sites disagree about them. Read the sidebar first, and ask the moderators if it isn't clear.
-- **Ruled out:** Show HN, because its [guidelines](https://news.ycombinator.com/showhn.html) exclude reading material such as guides.
-- **The account matters:** a first post from a new account that links to your own project looks like spam and may be hidden. The 14 days start only when both posts are visible to someone who isn't signed in.
+**On hold since 1 January 2027.** The owner decided against posting on Reddit and DEV for now, so neither guide is shared and the 14 days haven't started. Show HN is ruled out too: its [guidelines](https://news.ycombinator.com/showhn.html) exclude reading material such as guides. Until that changes, people can find the project only through search and [free listings](listings.md).
 
 ## Rules
 
