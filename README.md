@@ -34,7 +34,15 @@ To look before you install, [open it on Glama](https://glama.ai/mcp/servers/ajma
 
 ## Install
 
-You need Node.js 22.2 or later. From npm:
+You need Node.js 22.2 or later and a [free Gemini key](https://aistudio.google.com/app/apikey).
+
+**In Claude Code**, install the plugin. It asks for the key and adds the tools and a short guide for Claude:
+
+```
+/plugin install multimodal --marketplace ajmalaksar25/multimodal-mcp
+```
+
+**For other apps and the terminal**, install from npm:
 
 ```bash
 npm install -g @ajmalaksar/multimodal-mcp   # or: pnpm add -g
@@ -104,7 +112,7 @@ An agent can be talked into a tool call by what it reads, so the server checks t
 
 These use the credentials saved by `setup` or `login`. To pass a key instead, add `--env GEMINI_API_KEY=...` before the `--`, or an `env` block in JSON. If you used a passphrase, pass `MULTIMODAL_MCP_PASSPHRASE` the same way. Restart the client after changing a saved key.
 
-**Claude Code**, for all your projects:
+**Claude Code**, for all your projects, if you didn't install the plugin:
 
 ```bash
 claude mcp add --scope user multimodal -- npx -y @ajmalaksar/multimodal-mcp serve

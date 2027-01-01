@@ -1,0 +1,12 @@
+{
+  "name": "ajmalaksar",
+  "description": "Video, audio and image tools for Claude Code",
+  "owner": { "name": "Ajmal Aksar" },
+  "plugins": [
+    {
+      "name": "multimodal",
+      "source": "./",
+      "description": "Watch videos, listen to audio, and make images and video. Zooms into screen recordings to catch brief bugs."
+    }
+  ]
+}
