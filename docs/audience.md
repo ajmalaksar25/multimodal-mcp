@@ -34,4 +34,5 @@ If the game footage test fails, there is no game guide. We fix that first or pic
 
 - Every claim in a guide comes from a recording we ran.
 - No pages made only for search engines, and no posts in places that don't allow them.
+- No promotion in other companies' or projects' issue trackers. This tool mostly uses Gemini, so least of all in those of Google's competitors.
 - Posts go out under the owner's name only after the owner has read them.
