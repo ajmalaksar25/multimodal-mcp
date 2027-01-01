@@ -6,7 +6,7 @@ We don't know yet. This page holds the guesses, what supports them, and the smal
 
 | Who | Why they might need it | Sign of demand | Against it |
 |---|---|---|---|
-| Game makers using coding agents | A bug in motion doesn't show in a screenshot | A user calls the missing video check ["kind of a deal breaker"](https://github.com/anthropics/claude-code/issues/12676#issuecomment-6386062032) for game development. [unity-mcp](https://github.com/CoplayDev/unity-mcp) has 17,000 stars, [godot-mcp](https://github.com/Coding-Solo/godot-mcp) 7,500 | One voice so far. Not tested on real game footage |
+| Game makers using coding agents | A bug in motion doesn't show in a screenshot | A user calls the missing video check ["kind of a deal breaker"](https://github.com/anthropics/claude-code/issues/12676#issuecomment-6386062032) for game development. [unity-mcp](https://github.com/CoplayDev/unity-mcp) has 17,000 stars, [godot-mcp](https://github.com/Coding-Solo/godot-mcp) 7,500 | One voice so far. Our own test passed: [20 of 20 added bugs found](../evals/README.md#game-bugs-1-january-2027), but those were added by us |
 | People building apps who don't read code | A recording is the easiest bug report they can make | [claude-code#80865](https://github.com/anthropics/claude-code/issues/80865) says this; [#12676](https://github.com/anthropics/claude-code/issues/12676) has 58 reactions | [claude-video](https://github.com/bradautomates/claude-video) has 24,800 stars and covers most of it |
 | People making videos with agents | The agent can check the video it just made | [video-shotcraft](https://github.com/Vincentwei1021/video-shotcraft) has 30,000 stars, [ffmpeg-skill](https://github.com/kajisho5/ffmpeg-skill) 19,900 | Both already check their own output. Nobody was found asking for more |
 | Audio professionals | Judging a mix or a dub | [claude-code#118281](https://github.com/anthropics/claude-code/issues/118281), 4 reactions | Small, and we only tested speech |
@@ -19,7 +19,7 @@ Two things hold for every group:
 
 ## The first test
 
-One guide for game makers and one for people building apps. Same length, same effort, each with a real recording we tested, each shared once where those people already talk.
+One [guide for game makers](guides/game-bugs.md) and one [for people building apps](guides/screen-recording-bugs.md). Same length, same effort, each backed by recordings we tested, each shared once where those people already talk.
 
 - **Number that decides:** unique visitors to each guide in 14 days, from GitHub's traffic page.
 - **Starts:** the day both are shared. **Ends:** 14 days later, because GitHub keeps only 14 days.
@@ -27,8 +27,6 @@ One guide for game makers and one for people building apps. Same length, same ef
 - **If neither reaches 25,** the groups or the places were wrong. Try video makers next, and don't polish the losing guides.
 - **Also noted:** stars (0 at the start) and people who cloned the repository (3 in the last 14 days, probably our own machines and CI). Installing the plugin clones it.
 - **Not used:** npm downloads. Most are robots: 647 came on one day, the day of a release.
-
-If the game footage test fails, there is no game guide. We fix that first or pick another group.
 
 ## Rules
 

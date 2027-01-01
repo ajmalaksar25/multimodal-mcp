@@ -25,6 +25,8 @@ on its own; only call `list_models` (with `capability` or `query`) to pick anoth
   and a summary; accepts local clips, public URLs, and YouTube links.
   - It looks at one frame per second by default and misses most things shorter
     than that. Use `fps: 5` for screen recordings and UI bugs.
+  - For games and other busy footage, also pass `model: "gemini-helium"`. It
+    costs more, but the default model misses freezes and mixes up times there.
   - To zoom in, pass `start_sec` and `end_sec` with `fps` 10-24. Times in the
     answer still count from the start of the whole video.
 - `generate_image`: create images, or pass `input_images` to edit or combine
