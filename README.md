@@ -15,6 +15,8 @@ Agent:  analyze_video { "video": "/abs/bug.mp4", "fps": 5,
 
 Gemini by default, like many video tools, looks at one frame per second and misses what happens in between. `analyze_video` can look at up to 24 per second, and only at the part that matters:
 
+![A settings page shows a red error for 0.2 seconds. Looking once a second, Gemini answers that no errors appear. Looking 5 times a second, it quotes the error and its time, 7.6 seconds.](https://raw.githubusercontent.com/ajmalaksar25/multimodal-mcp/main/docs/zoom-demo.gif)
+
 | Errors shown for 0.2 seconds | Found |
 |---|---|
 | Default, 1 frame per second | 1 of 8 |

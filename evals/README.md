@@ -24,3 +24,5 @@ These are real calls and can cost money: about $0.13 for the two models above.
 At 5 frames per second, every time given was within 0.1 seconds. With gemini-3.5-flash-lite that costs about $0.006 per minute of video, against $0.0014 at the default rate.
 
 The recordings are clean and made by a script (`make_videos.py`), and each test ran once per model. Real recordings are harder, so read this as "the frame rate matters", not as a general accuracy score.
+
+The animation in the main README shows `flash-2.mp4` and the answers to "Quote any error that appears, with its time." from gemini-3.5-flash-lite. Asked three times each way, it missed the error every time at the default rate and found it every time at 5 per second.
