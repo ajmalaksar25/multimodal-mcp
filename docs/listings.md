@@ -12,7 +12,8 @@ Where this project is listed or submitted, so nobody submits it twice. Free list
 
 ## Not submitted
 
-- **Cline marketplace:** asks you to confirm that Cline set the server up from the README alone. Test that first; it also needs a 400×400 logo.
+- **Cline marketplace:** not worth it for now. On 1 January 2027 it had 5,006 open submissions and had closed 146 since October, and it looks for projects that already have users. It also asks for a 400×400 logo and a setup test in Cline.
+- **Anthropic's plugin directory:** its [policy](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy) (4.B) doesn't list software that generates images or video, and this plugin does. Checked on 1 January 2027.
 - **Docker MCP Registry:** needs a Dockerfile.
 - **PulseMCP:** its form takes a catalog file published on your own domain.
 - **MCP.so:** paid.
