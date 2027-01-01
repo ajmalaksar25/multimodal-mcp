@@ -32,6 +32,11 @@ To look before you install, [open it on Glama](https://glama.ai/mcp/servers/ajma
 
 **When something else fits better:** if recordings must not leave your computer, use a local tool such as [claude-video](https://github.com/bradautomates/claude-video), which gives Claude still frames and a transcript. If your agent only needs to read screenshots, it can probably do that already. [Where this project is going](docs/direction.md) has more on that.
 
+## Guides
+
+- [Let your coding agent watch a playtest recording](docs/guides/game-bugs.md), for game makers
+- [Show Claude Code a screen recording of the bug](docs/guides/screen-recording-bugs.md), for anyone building an app
+
 ## Install
 
 You need Node.js 22.2 or later and a [free Gemini key](https://aistudio.google.com/app/apikey).

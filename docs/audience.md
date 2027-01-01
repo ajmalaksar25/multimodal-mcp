@@ -19,7 +19,7 @@ Two things hold for every group:
 
 ## The first test
 
-One guide for game makers and one for people building apps. Same length, same effort, each with a real recording we tested, each shared once where those people already talk.
+One [guide for game makers](guides/game-bugs.md) and one [for people building apps](guides/screen-recording-bugs.md). Same length, same effort, each backed by recordings we tested, each shared once where those people already talk.
 
 - **Number that decides:** unique visitors to each guide in 14 days, from GitHub's traffic page.
 - **Starts:** the day both are shared. **Ends:** 14 days later, because GitHub keeps only 14 days.
