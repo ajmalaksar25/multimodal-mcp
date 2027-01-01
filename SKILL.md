@@ -1,12 +1,12 @@
 ---
 name: multimodal
 description: >-
-  Analyze images, audio and video, and generate or edit images and video through
-  the multimodal MCP server (Gemini, Vertex AI, OpenAI and OpenRouter). Use when a task
-  needs media understanding or creation you cannot do directly: seeing a
-  screenshot, reading text or charts in an image, reviewing a UI, transcribing
-  audio, summarizing a video or YouTube link, generating or editing an image, or
-  making a short video.
+  Watch videos, listen to audio, and generate or edit images and video through
+  the multimodal MCP server (Gemini, Vertex AI, OpenAI and OpenRouter). Use when a
+  task needs media you cannot take in or make yourself: finding a bug in a
+  screen recording, summarizing a video or YouTube link, transcribing a meeting,
+  generating or editing an image, making a short video, or reading an image if
+  you cannot see images.
 ---
 
 # multimodal
@@ -16,12 +16,17 @@ on its own; only call `list_models` (with `capability` or `query`) to pick anoth
 
 ## When to reach for each tool
 
-- `analyze_image`: see a screenshot, photo, chart, or UI mock. Override the
+- `analyze_image`: only if you cannot see images yourself, or for a second
+  opinion or many images at once. Override the
   default description with a focused `prompt` for OCR, bugs, or design checks.
 - `analyze_audio`: defaults to a verbatim transcript with speakers, timestamps,
   and a summary; pass `prompt` for targeted questions.
 - `analyze_video`: defaults to scene-by-scene notes with `[MM:SS]` timestamps
   and a summary; accepts local clips, public URLs, and YouTube links.
+  - It looks at one frame per second by default and misses most things shorter
+    than that. Use `fps: 5` for screen recordings and UI bugs.
+  - To zoom in, pass `start_sec` and `end_sec` with `fps` 10-24. Times in the
+    answer still count from the start of the whole video.
 - `generate_image`: create images, or pass `input_images` to edit or combine
   files. On Gemini, `aspect_ratio` and `image_size` work best on Pro models.
 - `generate_video`: create short clips from text and optional `input_images`
@@ -56,6 +61,10 @@ on its own; only call `list_models` (with `capability` or `query`) to pick anoth
 ```jsonc
 // Debug a screenshot
 analyze_image { "image": "/abs/path/error.png", "prompt": "Transcribe the error text and explain what is broken." }
+// Find a brief glitch in a screen recording
+analyze_video { "video": "/abs/path/bug.mp4", "fps": 5, "prompt": "Quote any error that appears, with its time in seconds." }
+// Look closer at one moment
+analyze_video { "video": "/abs/path/bug.mp4", "start_sec": 7, "end_sec": 9, "fps": 24, "prompt": "Describe each change in order." }
 // Summarize a YouTube link
 analyze_video { "video": "https://www.youtube.com/watch?v=VIDEO_ID", "prompt": "List the main topics with timestamps." }
 // Edit an image and check a preview

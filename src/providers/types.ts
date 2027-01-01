@@ -14,7 +14,15 @@ export interface MediaInput {
   data?: Blob; // what the file holds; absent for a URL
 }
 
+// Which part of a video to watch, and how closely.
+export interface VideoClip {
+  startSec?: number;
+  endSec?: number;
+  fps?: number;
+}
+
 export interface AnalyzeMediaOptions extends MediaInput {
+  clip?: VideoClip;
   model: string;
   more?: MediaInput[];
   prompt: string;

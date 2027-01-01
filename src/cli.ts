@@ -55,8 +55,10 @@ Commands:
   text <prompt> [--model m] [--provider p]
                                  Generate text
   analyze <file|url>... [--prompt p] [--model m] [--provider p]
+          [--start 12] [--end 15] [--fps 12]
                                  Describe/transcribe images, audio or video: local files,
-                                 URLs or YouTube links (several files, one question)
+                                 URLs or YouTube links (several files, one question).
+                                 --start/--end (seconds) and --fps zoom into a video
   generate <prompt> [--out dir] [--model m] [--provider p] [--ref path]...
            [--aspect 16:9] [--size 2K] [--confirm-paid]
                                  Generate or edit an image (repeat --ref for image-to-image)
@@ -314,6 +316,13 @@ async function cmdText(prompt: string, values: Values): Promise<void> {
   );
 }
 
+function numberFlag(name: string, value?: string): number | undefined {
+  if (value === undefined) return undefined;
+  const number = Number(value);
+  if (!Number.isFinite(number)) fail(`Invalid --${name}: ${value}`);
+  return number;
+}
+
 export async function cmdAnalyze(
   files: string[],
   values: Values,
@@ -336,7 +345,15 @@ export async function cmdAnalyze(
   } else if (detectMime(file, "audio")) {
     emit(await handleAnalyzeAudio({ audio: input, ...common }));
   } else if (detectMime(file, "video")) {
-    emit(await handleAnalyzeVideo({ video: input, ...common }));
+    emit(
+      await handleAnalyzeVideo({
+        video: input,
+        ...common,
+        start_sec: numberFlag("start", values.start),
+        end_sec: numberFlag("end", values.end),
+        fps: numberFlag("fps", values.fps),
+      }),
+    );
   } else {
     fail(
       `Unsupported file type by extension: ${file}. Supported: image, audio, or video. Use the MCP tools with mime_type to override.`,
@@ -364,10 +381,7 @@ async function cmdGenerate(prompt: string, values: Values): Promise<void> {
 async function cmdVideo(prompt: string, values: Values): Promise<void> {
   if (!prompt)
     fail("Usage: multimodal-mcp video <prompt> [--ref path] [options]");
-  const duration = values.duration ? Number(values.duration) : undefined;
-  if (duration !== undefined && !Number.isFinite(duration)) {
-    fail(`Invalid --duration: ${values.duration}`);
-  }
+  const duration = numberFlag("duration", values.duration);
   const result = await handleGenerateVideo({
     prompt,
     model: values.model,
@@ -510,6 +524,9 @@ function parse() {
       aspect: { type: "string" },
       size: { type: "string" },
       duration: { type: "string" },
+      start: { type: "string" },
+      end: { type: "string" },
+      fps: { type: "string" },
       resolution: { type: "string" },
       negative: { type: "string" },
       audio: { type: "boolean" },

@@ -1,12 +1,34 @@
 # multimodal-mcp
 
-Multimodal models from Google (Gemini AI Studio **and** Vertex AI), OpenAI and OpenRouter (free models only) as an **MCP server** and a **CLI**. Give Claude Code — or any agent that can't see images or generate them — the ability to read images, audio, and video and to create images and video.
+**Let Claude Code and other coding agents watch videos, listen to audio, and make images and video.** An MCP server and a CLI on Gemini, Vertex AI, OpenAI and OpenRouter's free models.
 
-> Tools: `list_models`, `generate_text`, `analyze_audio`, `analyze_image`, `analyze_video`, `generate_image`, `generate_video`, `get_usage_stats` — on Gemini, Vertex AI, OpenAI and OpenRouter. See [Roadmap](#roadmap).
+Claude reads images, but not video or audio. Give it a screen recording, a meeting or a YouTube link through this server, and a model that takes video looks at it, with its sound, and sends back the answer. There is no `ffmpeg` to install, and your agent's context doesn't fill up with frames.
 
-## Why
+```text
+You:    Something flashes when I press Save. Here's the recording: bug.mp4
+Agent:  analyze_video { "video": "/abs/bug.mp4", "fps": 5,
+                        "prompt": "Quote any error that appears, with its time." }
+        → "Error 1791: disk is full" at 7.6 s
+```
 
-Coding agents are great at text but often can't *see* a screenshot, read a design, or produce an image asset. Point them at this MCP and they can: describe/transcribe media from disk, a URL or YouTube, OCR a screenshot, critique a design, generate or edit images, and make short videos — all through a small, typed tool surface. The same thing is available as a CLI for your own terminal.
+## It can look closer
+
+Gemini by default, like many video tools, looks at one frame per second and misses what happens in between. `analyze_video` can look at up to 24 per second, and only at the part that matters:
+
+| Errors shown for 0.2 seconds | Found |
+|---|---|
+| Default, 1 frame per second | 1 of 8 |
+| `fps: 5` | **8 of 8**, each time right to 0.1 s |
+
+The same result came from all four Gemini models tested, on clean, scripted recordings. At `fps: 5`, a minute of video costs about $0.006 on the default model. See [how it was measured](evals/README.md) and run it yourself.
+
+## Tools
+
+`analyze_video`, `analyze_audio`, `analyze_image`, `generate_image`, `generate_video`, `generate_text`, `list_models`, `get_usage_stats`. Models are listed live, so new ones appear by themselves. A daily spending limit and a confirmation for paid media are built in.
+
+To look before you install, [open it on Glama](https://glama.ai/mcp/servers/ajmalaksar25/multimodal-mcp): you can browse the tools, see its quality score, and test it in the [MCP Inspector](https://glama.ai/mcp/inspector).
+
+**When something else fits better:** if recordings must not leave your computer, use a local tool such as [claude-video](https://github.com/bradautomates/claude-video), which gives Claude still frames and a transcript. If your agent only needs to read screenshots, it can probably do that already. [Where this project is going](docs/direction.md) has more on that.
 
 ## Install
 
