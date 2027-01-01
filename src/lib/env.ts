@@ -1,7 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { config as loadDotenv } from "dotenv";
 import {
   type Credentials,
   credentialsPath,
@@ -13,7 +12,7 @@ const packageRoot = resolve(moduleDir, "..", "..");
 for (const name of [".env.local", ".env"]) {
   const candidate = resolve(packageRoot, name);
   if (existsSync(candidate)) {
-    loadDotenv({ path: candidate });
+    process.loadEnvFile(candidate);
   }
 }
 

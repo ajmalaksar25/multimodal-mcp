@@ -71,16 +71,16 @@ describe("OpenRouterProvider", () => {
     expect(mock).not.toHaveBeenCalled();
   });
 
-  it.each([
-    "openrouter:openai/gpt-6-luna",
-    "openai/gpt-6-luna",
-  ])("refuses %s before a call is made", async (model) => {
-    vi.stubEnv("GEMINI_API_KEY", "");
-    const selected = await selectModel({ model, capability: "text" });
-    expect(selected).toMatchObject({
-      error: expect.stringContaining("limited to its free models"),
-    });
-  });
+  it.each(["openrouter:openai/gpt-6-luna", "openai/gpt-6-luna"])(
+    "refuses %s before a call is made",
+    async (model) => {
+      vi.stubEnv("GEMINI_API_KEY", "");
+      const selected = await selectModel({ model, capability: "text" });
+      expect(selected).toMatchObject({
+        error: expect.stringContaining("limited to its free models"),
+      });
+    },
+  );
 
   it("caps the price at zero in every request", async () => {
     const mock = stubFetch({ ...answer("hello"), model: GEMMA });

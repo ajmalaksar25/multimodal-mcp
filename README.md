@@ -34,7 +34,7 @@ To look before you install, [open it on Glama](https://glama.ai/mcp/servers/ajma
 
 ## Install
 
-From npm:
+You need Node.js 22.2 or later. From npm:
 
 ```bash
 npm install -g @ajmalaksar/multimodal-mcp   # or: pnpm add -g

@@ -25,7 +25,7 @@ import type {
   Provider,
 } from "./types.js";
 
-// Token and image prices: USD, paid Standard tier, read 2026-12-26 from
+// Token and image prices: USD, paid Standard tier, read 2027-01-01 from
 // https://ai.google.dev/gemini-api/docs/pricing (Vertex AI:
 // https://cloud.google.com/vertex-ai/generative-ai/pricing). Every model here
 // charges one input rate for text, images, video and audio, and none has a
@@ -38,7 +38,6 @@ interface CatalogEntry {
   costTier?: ProviderModel["costTier"];
   contextWindow?: number;
   price?: ModelPrice;
-  introductory?: { until: string; price: Partial<ModelPrice> };
 }
 
 const UNDERSTANDING: Capability[] = [
@@ -78,9 +77,80 @@ const GEMINI_CATALOG: CatalogEntry[] = [
       vertexRegionalRate: 1.1,
       source: "overlay",
     },
-    introductory: {
-      until: "2027-01-01T00:00:00Z",
-      price: { per1MInput: 0.75, per1MCachedInput: 0.075, per1MOutput: 3.75 },
+  },
+  {
+    id: "gemini-helium",
+    displayName: "Gemini Helium",
+    description: "Strong and fast, for complex everyday tasks.",
+    capabilities: UNDERSTANDING,
+    costTier: "paid",
+    contextWindow: 1_000_000,
+    price: {
+      per1MInput: 1.5,
+      per1MCachedInput: 0.075,
+      per1MOutput: 7.5,
+      vertexRegionalRate: 1.1,
+      source: "overlay",
+    },
+  },
+  {
+    id: "gemini-4-hydrogen",
+    displayName: "Gemini 4 Hydrogen",
+    description: "Fast, for everyday coding and agent work.",
+    capabilities: UNDERSTANDING,
+    costTier: "paid",
+    contextWindow: 1_000_000,
+    price: {
+      per1MInput: 1.5,
+      per1MCachedInput: 0.075,
+      per1MOutput: 7.5,
+      vertexRegionalRate: 1.1,
+      source: "overlay",
+    },
+  },
+  {
+    id: "gemini-4-neon",
+    displayName: "Gemini 4 Neon",
+    description: "Close to the strongest, and faster.",
+    capabilities: UNDERSTANDING,
+    costTier: "paid",
+    contextWindow: 1_000_000,
+    price: {
+      per1MInput: 3,
+      per1MCachedInput: 0.15,
+      per1MOutput: 15,
+      vertexRegionalRate: 1.1,
+      source: "overlay",
+    },
+  },
+  {
+    id: "gemini-4-carbon",
+    displayName: "Gemini 4 Carbon",
+    description: "Google's strongest reasoning model.",
+    capabilities: UNDERSTANDING,
+    costTier: "paid",
+    contextWindow: 1_000_000,
+    price: {
+      per1MInput: 4,
+      per1MCachedInput: 0.2,
+      per1MOutput: 20,
+      vertexRegionalRate: 1.1,
+      source: "overlay",
+    },
+  },
+  {
+    id: "gemini-3.6-flash",
+    displayName: "Gemini 3.6 Flash",
+    description: "The generation before gemini-3.8-flash, at the same price.",
+    capabilities: UNDERSTANDING,
+    costTier: "paid",
+    contextWindow: 1_000_000,
+    price: {
+      per1MInput: 1.5,
+      per1MCachedInput: 0.15,
+      per1MOutput: 7.5,
+      vertexRegionalRate: 1.1,
+      source: "overlay",
     },
   },
   {
@@ -140,6 +210,42 @@ const GEMINI_CATALOG: CatalogEntry[] = [
     },
   },
   {
+    id: "gemini-nano-banana-3",
+    displayName: "Gemini Nano Banana 3",
+    description:
+      "Image generation and edits up to 4K; paid tier. Requires confirm_paid: true.",
+    capabilities: ["image_generation"],
+    costTier: "paid",
+    price: {
+      per1MInput: 1.5,
+      per1MCachedInput: 0.15,
+      per1MOutput: 7.5,
+      per1MImageOutput: 30,
+      perImage: 0.0336,
+      perImage2K: 0.0504,
+      perImage4K: 0.113,
+      source: "overlay",
+    },
+  },
+  {
+    id: "gemini-nano-banana-2.1",
+    displayName: "Gemini Nano Banana 2.1",
+    description:
+      "Image generation and edits up to 4K; paid tier. Requires confirm_paid: true.",
+    capabilities: ["image_generation"],
+    costTier: "paid",
+    price: {
+      per1MInput: 1.5,
+      per1MCachedInput: 0.15,
+      per1MOutput: 7.5,
+      per1MImageOutput: 30,
+      perImage: 0.0336,
+      perImage2K: 0.0504,
+      perImage4K: 0.113,
+      source: "overlay",
+    },
+  },
+  {
     id: "gemini-omni-1.2-flash",
     displayName: "Gemini Omni 1.2 Flash",
     description:
@@ -166,14 +272,6 @@ const REPLACED_BY: Record<string, string> = {
 
 function catalogEntry(id: string): CatalogEntry | undefined {
   return CATALOG_BY_ID.get(REPLACED_BY[id] ?? id);
-}
-
-function currentPrice(entry?: CatalogEntry): ModelPrice | undefined {
-  if (!entry?.price) return undefined;
-  const intro = entry.introductory;
-  return intro && Date.now() < Date.parse(intro.until)
-    ? { ...entry.price, ...intro.price }
-    : entry.price;
 }
 
 const FLASH = [/^gemini-([\d.]+)-flash-lite$/, /^gemini-([\d.]+)-flash$/];
@@ -247,7 +345,7 @@ export class GoogleProvider implements Provider {
       capabilities: overlay?.capabilities ?? inferCapabilities(id, displayName),
       contextWindow: listed.contextWindow ?? overlay?.contextWindow,
       costTier: overlay?.costTier,
-      price: currentPrice(overlay),
+      price: overlay?.price,
     };
   }
 
