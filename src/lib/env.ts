@@ -56,8 +56,14 @@ function stored(): Credentials {
   return _stored.creds;
 }
 
+// The Claude Code plugin sends its key under this name, because it sends an
+// empty value when none was entered, which would replace a key from the shell.
+const PLUGIN_KEY = "MULTIMODAL_GEMINI_API_KEY";
+
 const setting = (key: keyof Credentials): string | undefined =>
-  process.env[key] || stored()[key];
+  (key === "GEMINI_API_KEY" && process.env[PLUGIN_KEY]) ||
+  process.env[key] ||
+  stored()[key];
 
 function configured(key: keyof Credentials): boolean {
   try {

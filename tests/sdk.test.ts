@@ -103,6 +103,17 @@ describe("with the real SDK", () => {
     expect((await getClient("gemini")).vertexai).toBe(false);
   });
 
+  it("uses the plugin's key when there is one, and the shell's otherwise", async () => {
+    const { handleGenerateText } = await import("../src/tools/generateText.js");
+    vi.stubEnv("MULTIMODAL_GEMINI_API_KEY", "");
+    await handleGenerateText({ prompt: "hi" });
+    vi.stubEnv("MULTIMODAL_GEMINI_API_KEY", "plugin-key");
+    vi.resetModules();
+    const again = await import("../src/tools/generateText.js");
+    await again.handleGenerateText({ prompt: "hi" });
+    expect(requests.map((r) => r.key)).toEqual(["test-key", "plugin-key"]);
+  });
+
   it("a blank key variable doesn't hide the stored key, and a login after start-up counts", async () => {
     vi.stubEnv("GEMINI_API_KEY", "");
     const { handleGenerateText } = await import("../src/tools/generateText.js");
