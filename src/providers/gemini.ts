@@ -40,7 +40,12 @@ async function buildClient(backend: Backend): Promise<GoogleGenAI> {
   }
   // Explicit, because GOOGLE_GENAI_USE_VERTEXAI in the environment would
   // otherwise send this backend's calls to Vertex AI.
-  return new GoogleGenAI({ vertexai: false, apiKey: requireGeminiKey() });
+  // v1beta, because v1 leaves out the preview models and Gemini Omni.
+  return new GoogleGenAI({
+    vertexai: false,
+    apiKey: requireGeminiKey(),
+    apiVersion: "v1beta",
+  });
 }
 
 export async function getClient(

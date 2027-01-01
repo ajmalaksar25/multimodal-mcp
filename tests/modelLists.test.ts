@@ -106,18 +106,16 @@ describe("saved model lists", () => {
     expect(await ids(true)).toEqual(["gpt-9-luna"]);
   });
 
-  it.each([
-    "",
-    "{",
-    "[]",
-    '{"account":"x","at":1,"models":[{}]}',
-  ])("asks again when the file is damaged: %s", async (text) => {
-    await ids();
-    writeFileSync(file(), text);
-    forgetModelsInMemory();
-    expect(await ids()).toEqual(offered);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-  });
+  it.each(["", "{", "[]", '{"account":"x","at":1,"models":[{}]}'])(
+    "asks again when the file is damaged: %s",
+    async (text) => {
+      await ids();
+      writeFileSync(file(), text);
+      forgetModelsInMemory();
+      expect(await ids()).toEqual(offered);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("looks again for a named model that is newer than the list", async () => {
     await ids();

@@ -90,6 +90,13 @@ describe("with the real SDK", () => {
     expect(requests[0]?.key).toBe("SECRETKEY");
   });
 
+  it("calls v1beta, where the preview models and Gemini Omni are", async () => {
+    vi.stubEnv("GOOGLE_GENAI_API_VERSION", "v1");
+    const { handleGenerateText } = await import("../src/tools/generateText.js");
+    await handleGenerateText({ prompt: "hi" });
+    expect(requests[0]?.url).toMatch(/^\/v1beta\//);
+  });
+
   it("keeps the gemini backend on AI Studio when the SDK's Vertex switch is set", async () => {
     vi.stubEnv("GOOGLE_GENAI_USE_VERTEXAI", "true");
     const { getClient } = await import("../src/providers/gemini.js");

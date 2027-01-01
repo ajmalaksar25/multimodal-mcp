@@ -22,6 +22,7 @@ export interface ModelPrice {
   // When the response doesn't count image tokens. Without a per1MInput it is
   // the whole price of an image.
   perImage?: number;
+  perImage2K?: number;
   perImage4K?: number;
   vertexRegionalRate?: number; // multiplier outside Vertex's global location
   perSecond?: number; // video billed per second of output
@@ -102,6 +103,7 @@ function costOf(p: ModelPrice, usage: UsageCounts): number {
 
   const perImage =
     (usage.imageSize === "4K" ? p.perImage4K : undefined) ??
+    (usage.imageSize === "2K" ? p.perImage2K : undefined) ??
     p.perImage ??
     UNKNOWN;
   if (imageCount && p.per1MInput == null) return imageCount * perImage;

@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { emit } from "../src/cli.js";
 import {
   estimateCost as estimate,
-  listModels,
   type UsageCounts,
 } from "../src/models/registry.js";
 import * as gemini from "../src/providers/gemini.js";
@@ -21,23 +20,30 @@ const estimateCost = (id: string, usage: UsageCounts, location?: string) =>
 
 afterEach(() => {
   vi.restoreAllMocks();
-  vi.useRealTimers();
   gemini.setClient("gemini", null);
 });
 
 describe("price table", () => {
-  it("uses the introductory price until 2027 and the full one after", async () => {
+  it("prices Google's current models, so a daily budget can allow them", () => {
     const usage = { promptTokens: M, completionTokens: M };
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-12-31T23:00:00Z"));
-    expect(estimateCost("gemini-3.8-flash", usage)).toBe(4.5);
-    expect(findModel("gemini-3.8-flash")?.price?.per1MInput).toBe(0.75);
-    vi.setSystemTime(new Date("2027-01-01T00:00:00Z"));
     expect(estimateCost("gemini-3.8-flash", usage)).toBe(9);
-    expect(
-      (await listModels()).find((m) => m.id === "gemini-3.8-flash")?.price
-        ?.per1MInput,
-    ).toBe(1.5);
+    expect(estimateCost("gemini-3.6-flash", usage)).toBe(9);
+    expect(estimateCost("gemini-helium", usage)).toBe(9);
+    expect(estimateCost("gemini-4-hydrogen", usage)).toBe(9);
+    expect(estimateCost("gemini-4-neon", usage)).toBe(18);
+    expect(estimateCost("gemini-4-carbon", usage)).toBe(24);
+  });
+
+  it("prices an image by its size when the tokens aren't known yet", () => {
+    const image = (imageSize?: string) =>
+      estimateCost("gemini-nano-banana-3", {
+        promptTokens: 0,
+        imageCount: 1,
+        imageSize,
+      });
+    expect(image()).toBe(0.0336);
+    expect(image("2K")).toBe(0.0504);
+    expect(image("4K")).toBe(0.113);
   });
 
   it("prices image output tokens at the image rate, the rest as text", () => {

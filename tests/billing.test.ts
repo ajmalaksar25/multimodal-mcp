@@ -37,16 +37,16 @@ async function failure(
 }
 
 describe("failed calls that may be billed", () => {
-  it.each([
-    "gemini-3.5-flash",
-    "gemini-omni-flash-preview",
-  ])("%s: when the connection ends early, not when it is refused", async (model) => {
-    expect(await failure(model, "drop")).toBeInstanceOf(MaybeBilledError);
-    expect(await failure(model, 504)).toBeInstanceOf(MaybeBilledError);
-    const refused = await failure(model, 400);
-    expect(refused).toBeInstanceOf(Error);
-    expect(refused).not.toBeInstanceOf(MaybeBilledError);
-  });
+  it.each(["gemini-3.5-flash", "gemini-omni-flash-preview"])(
+    "%s: when the connection ends early, not when it is refused",
+    async (model) => {
+      expect(await failure(model, "drop")).toBeInstanceOf(MaybeBilledError);
+      expect(await failure(model, 504)).toBeInstanceOf(MaybeBilledError);
+      const refused = await failure(model, 400);
+      expect(refused).toBeInstanceOf(Error);
+      expect(refused).not.toBeInstanceOf(MaybeBilledError);
+    },
+  );
 
   it("doesn't count a request that was never sent", async () => {
     const unreachable = await fetch("http://127.0.0.1:59999").catch((e) => e);

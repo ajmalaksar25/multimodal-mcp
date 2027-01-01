@@ -67,18 +67,14 @@ describe("media type by extension", () => {
     }
   });
 
-  it.each([
-    "a.bmp",
-    "a.svg",
-    "a.txt",
-    "a.mkv",
-    "a.ogv",
-    "a",
-  ])("doesn't know %s", (path) => {
-    for (const kind of ["image", "audio", "video"] as const) {
-      expect(detectMime(path, kind)).toBeNull();
-    }
-  });
+  it.each(["a.bmp", "a.svg", "a.txt", "a.mkv", "a.ogv", "a"])(
+    "doesn't know %s",
+    (path) => {
+      for (const kind of ["image", "audio", "video"] as const) {
+        expect(detectMime(path, kind)).toBeNull();
+      }
+    },
+  );
 });
 
 describe("media content check", () => {
