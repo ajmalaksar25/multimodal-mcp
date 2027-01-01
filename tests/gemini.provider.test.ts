@@ -137,6 +137,25 @@ describe("gemini provider", () => {
     ).rejects.toThrow(/ACTIVE/);
   });
 
+  it.each([
+    ["inline", { data: new Blob(["v"]) }],
+    ["a YouTube link", {}],
+  ])("asks for the part and frame rate of a video: %s", async (_how, input) => {
+    const generateContent = vi.fn().mockResolvedValue({ text: "ok" });
+    gemini.setClient("gemini", fakeClient({ models: { generateContent } }));
+    await gemini.analyzeMedia({
+      model: "m",
+      filePath: "https://youtu.be/x",
+      mimeType: "video/mp4",
+      prompt: "?",
+      clip: { startSec: 12.5, endSec: 14, fps: 24 },
+      ...input,
+    });
+    expect(
+      generateContent.mock.calls[0]?.[0].contents[0].parts[0].videoMetadata,
+    ).toEqual({ startOffset: "12.5s", endOffset: "14s", fps: 24 });
+  });
+
   it("generateImage writes returned image parts to disk and parses text", async () => {
     const pngB64 = Buffer.from("fake-png").toString("base64");
     const client = fakeClient({

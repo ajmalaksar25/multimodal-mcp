@@ -1,6 +1,6 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.5.1/schema.json",
-  "files": { "includes": ["src/**", "tests/**"] },
+  "files": { "includes": ["src/**", "tests/**", "evals/*.mjs"] },
   "formatter": {
     "enabled": true,
     "indentStyle": "space",

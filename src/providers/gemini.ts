@@ -6,6 +6,7 @@ import type {
   GoogleGenAI,
   Model,
   Part,
+  VideoMetadata,
 } from "@google/genai";
 import {
   type Backend,
@@ -26,6 +27,7 @@ import type {
   GenerateVideoOptions,
   GenerateVideoResult,
   TokenUsage,
+  VideoClip,
 } from "./types.js";
 
 const _clients: Partial<Record<Backend, GoogleGenAI>> = {};
@@ -166,6 +168,16 @@ async function waitUntilActive(
   return uri;
 }
 
+function clipMetadata(clip?: VideoClip): VideoMetadata | undefined {
+  if (!clip) return undefined;
+  const offset = (sec?: number) => (sec === undefined ? undefined : `${sec}s`);
+  return {
+    startOffset: offset(clip.startSec),
+    endOffset: offset(clip.endSec),
+    fps: clip.fps,
+  };
+}
+
 export async function analyzeMedia(
   opts: Backended<AnalyzeMediaOptions>,
 ): Promise<GenerateResult> {
@@ -175,21 +187,28 @@ export async function analyzeMedia(
   const uploadedNames: string[] = [];
   try {
     const parts: Part[] = [];
+    const videoMetadata = clipMetadata(opts.clip);
     let inlineBytes = 0;
     for (const { filePath, mimeType, data } of [opts, ...(opts.more ?? [])]) {
       if (!data) {
-        parts.push({ fileData: { fileUri: filePath, mimeType } });
+        parts.push({
+          fileData: { fileUri: filePath, mimeType },
+          videoMetadata,
+        });
         continue;
       }
       if (inlineBytes + data.size > threshold) {
         const uploaded = await upload(client, data, mimeType);
         uploadedNames.push(uploaded.name);
         const fileUri = await waitUntilActive(client, uploaded, timeoutMs);
-        parts.push({ fileData: { fileUri, mimeType } });
+        parts.push({ fileData: { fileUri, mimeType }, videoMetadata });
         continue;
       }
       inlineBytes += data.size;
-      parts.push({ inlineData: { data: await toBase64(data), mimeType } });
+      parts.push({
+        inlineData: { data: await toBase64(data), mimeType },
+        videoMetadata,
+      });
     }
     parts.push({ text: opts.prompt });
 

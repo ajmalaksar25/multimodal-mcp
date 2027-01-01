@@ -40,6 +40,30 @@ describe("analyze_video tool", () => {
     );
   });
 
+  it("zooms into a part of the video", async () => {
+    await handleAnalyzeVideo({
+      video: tempPath,
+      start_sec: 12.5,
+      end_sec: 14,
+      fps: 24,
+    });
+    expect(spy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        clip: { startSec: 12.5, endSec: 14, fps: 24 },
+      }),
+    );
+  });
+
+  it("refuses a part that ends before it starts, without a call", async () => {
+    const result = await handleAnalyzeVideo({
+      video: tempPath,
+      start_sec: 9,
+      end_sec: 3,
+    });
+    expect(result).toMatchObject({ isError: true });
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it("uses default scene-description prompt when none provided", async () => {
     await handleAnalyzeVideo({ video: tempPath });
     expect(spy).toHaveBeenCalledWith(

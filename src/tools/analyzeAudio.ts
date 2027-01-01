@@ -8,5 +8,5 @@ export const { config: analyzeAudioConfig, handle: handleAnalyzeAudio } =
     description: "Transcribe audio or answer questions about it, with Gemini.",
     defaultTask: "a transcript with timestamps and speakers, plus a summary",
     defaultPrompt:
-      "Transcribe this audio verbatim. If multiple speakers are present, label them as Speaker 1, Speaker 2, etc. Insert [HH:MM:SS] timestamps at sentence boundaries. After the transcript, add a one-paragraph summary.",
+      "Transcribe this audio verbatim. Start a new line whenever the speaker changes, in the form [MM:SS] Speaker 1: what they say, with the time in minutes and seconds since the start. Number the speakers in the order they are first heard. After the transcript, leave a blank line and add a one-paragraph summary.",
   });

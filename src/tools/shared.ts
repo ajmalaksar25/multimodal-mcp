@@ -23,7 +23,7 @@ import {
   type UsageCounts,
 } from "../models/registry.js";
 import { MaybeBilledError } from "../providers/billing.js";
-import type { MediaInput, TokenUsage } from "../providers/types.js";
+import type { MediaInput, TokenUsage, VideoClip } from "../providers/types.js";
 
 export function errorResult(message: string) {
   return {
@@ -280,6 +280,37 @@ export interface MediaAnalysisArgs {
   max_output_tokens?: number;
   provider?: string;
   backend?: string;
+  start_sec?: number;
+  end_sec?: number;
+  fps?: number;
+}
+
+const videoInput = {
+  start_sec: z
+    .number()
+    .min(0)
+    .optional()
+    .describe("Watch from this second. Use with end_sec to zoom in."),
+  end_sec: z.number().positive().optional(),
+  fps: z
+    .number()
+    .positive()
+    .max(24)
+    .optional()
+    .describe(
+      "Frames looked at per second. The default, 1, misses most things shorter than a second: use 5 for screen recordings, 10-24 on a few seconds for fast motion. Cost rises with it.",
+    ),
+};
+
+function clipOf(args: MediaAnalysisArgs): VideoClip | undefined {
+  const { start_sec: startSec, end_sec: endSec, fps } = args;
+  if (startSec === undefined && endSec === undefined && fps === undefined) {
+    return undefined;
+  }
+  if (endSec !== undefined && endSec <= (startSec ?? 0)) {
+    throw new Error("end_sec must be after start_sec.");
+  }
+  return { startSec, endSec, fps };
 }
 
 async function runMediaAnalysis(
@@ -291,6 +322,7 @@ async function runMediaAnalysis(
   const capability: Capability = `${kind}_understanding`;
   let servedBy = "";
   try {
+    const clip = clipOf(args);
     if (args.mime_type && !mediaKind(args.mime_type)) {
       return errorResult(
         `Invalid mime_type: ${args.mime_type}. Use an image, audio or video type, e.g. for ${supportedHint}.`,
@@ -328,7 +360,9 @@ async function runMediaAnalysis(
             ? AT_MOST.tokensPerImage
             : Math.min(
                 AT_MOST.mediaTokens,
-                (data?.size ?? Infinity) * AT_MOST.mediaTokensPerByte,
+                (data?.size ?? Infinity) *
+                  AT_MOST.mediaTokensPerByte *
+                  Math.max(1, clip?.fps ?? 1),
               )),
         maxTextTokens(prompt),
       ),
@@ -342,6 +376,7 @@ async function runMediaAnalysis(
           model: model.id,
           ...first,
           more: more.length > 0 ? more : undefined,
+          clip,
           prompt,
           processingTimeoutMs:
             kind === "video" ? VIDEO_PROCESSING_TIMEOUT_MS : undefined,
@@ -416,6 +451,7 @@ export function makeAnalyzeTool(spec: AnalyzeToolSpec) {
         .string()
         .optional()
         .describe(`What to do or answer. Default: ${spec.defaultTask}.`),
+      ...(kind === "video" && videoInput),
       model: modelInput,
       mime_type: z
         .string()
